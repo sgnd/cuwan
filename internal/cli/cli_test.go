@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sgnd/cuwan/internal/exchangex"
 	"github.com/sgnd/cuwan/internal/out"
@@ -582,5 +583,30 @@ func TestResumeRefusesBotThatDoesNotFit(t *testing.T) {
 	})
 	if code, env := call(t, "run", "start", "g"); code == 0 || !strings.Contains(env.Error, "bot add") {
 		t.Fatalf("%d %+v", code, env)
+	}
+}
+
+// The driver gets the store's saved nonces, so a later run of cuwan goes on
+// from the last nonce even when the clock is behind it.
+func TestDriverGetsSavedNonces(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+	setup(t, fx)
+	var cfg exchangex.Config
+	openDriver = func(c exchangex.Config) (exchangex.Exchange, error) { cfg = c; return fx, nil }
+	e, _ := newEnv()
+	if _, _, err := e.driver("fx"); err != nil || cfg.Nonce == nil {
+		t.Fatalf("err %v, nonce store %v", err, cfg.Nonce != nil)
+	}
+	now := uint64(time.Now().UnixMilli())
+	far := now + 60_000 // a minute ahead, inside the venue's window
+	if n, err := cfg.Nonce("k", far); err != nil || n != far {
+		t.Fatalf("%d %v", n, err)
+	}
+	e2, _ := newEnv() // a later run
+	if _, _, err := e2.driver("fx"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := cfg.Nonce("k", now); err != nil || n != far+1 {
+		t.Fatalf("after restart %d %v, want %d", n, err, far+1)
 	}
 }

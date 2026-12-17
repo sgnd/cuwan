@@ -5,6 +5,18 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## Unreleased
+
+### Fixed
+
+- Hyperliquid: the request nonce is saved in the sealed store, per signer
+  address and network, before the request is sent. A restart, a second
+  cuwan process on the same cuwan folder or a clock that stepped back no
+  longer reuses a nonce; a crash between the save and the request only skips
+  one. Two folders or two computers with one wallet do not share the count,
+  and an older cuwan run beside this one drops the saved nonces: do not run
+  both. A saved nonce more than a day ahead (Hyperliquid's limit) is ignored.
+
 ## v0.0.1 - 2026-11-22
 
 Highlights: live grid bots from one local command on macOS and Linux, with

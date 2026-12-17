@@ -24,7 +24,7 @@ func TestTestnetRoundTrip(t *testing.T) {
 	if account == "" || key == "" {
 		t.Skip("set CUWAN_HL_TESTNET_ACCOUNT and CUWAN_HL_TESTNET_KEY to run against the testnet")
 	}
-	ex, err := Open(exchangex.Config{Venue: "hyperliquid", Market: exchangex.MarketPerp, APIKey: account, APISecret: key, Testnet: true})
+	ex, err := Open(exchangex.Config{Venue: "hyperliquid", Market: exchangex.MarketPerp, APIKey: account, APISecret: key, Testnet: true, Nonce: (&nonceBook{}).next})
 	if err != nil {
 		t.Fatal(err)
 	}
