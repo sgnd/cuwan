@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
@@ -53,7 +54,7 @@ func newVenue(t *testing.T) (*venue, *Driver) {
 	}))
 	t.Cleanup(srv.Close)
 	d := &Driver{
-		cfg:     exchangex.Config{APIKey: account, APISecret: testKey, Testnet: true},
+		cfg:     exchangex.Config{APIKey: account, APISecret: testKey, Testnet: true, Nonce: (&nonceBook{}).next},
 		infoURL: srv.URL + "/info", exchURL: srv.URL + "/exchange", client: srv.Client(),
 	}
 	return v, d
@@ -247,5 +248,133 @@ func TestBadInputsRefused(t *testing.T) {
 		if _, err := newSigner(k); err == nil {
 			t.Errorf("key %s accepted", k)
 		}
+	}
+}
+
+// nonceBook is a stand-in for the saved nonces: it keeps the highest per key
+// and notes the order of the calls.
+type nonceBook struct {
+	mu   sync.Mutex
+	last map[string]uint64
+	keys []string
+	log  func(n uint64)
+	fail error
+}
+
+func (b *nonceBook) next(key string, now uint64) (uint64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.fail != nil {
+		return 0, b.fail
+	}
+	if b.last == nil {
+		b.last = map[string]uint64{}
+	}
+	n := max(now, b.last[key]+1)
+	b.last[key] = n
+	b.keys = append(b.keys, key)
+	if b.log != nil {
+		b.log(n)
+	}
+	return n, nil
+}
+
+func sentNonces(v *venue) []uint64 {
+	var out []uint64
+	for _, b := range v.bodies {
+		n, _ := b["nonce"].(json.Number).Int64()
+		out = append(out, uint64(n))
+	}
+	return out
+}
+
+// The nonce is saved before the request goes out, never after.
+func TestNonceSavedBeforeUse(t *testing.T) {
+	v, d := newVenue(t)
+	v.reply = statuses("success")
+	var sentWhenSaved []int
+	book := &nonceBook{}
+	book.log = func(uint64) { sentWhenSaved = append(sentWhenSaved, len(v.bodies)) }
+	d.cfg.Nonce = book.next
+	for i := 0; i < 3; i++ {
+		if err := d.CancelOrder(context.Background(), "BTC", "1", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, got := range sentWhenSaved {
+		if got != i {
+			t.Fatalf("save %d ran with %d requests already sent, want %d", i, got, i)
+		}
+	}
+	sent := sentNonces(v)
+	sg, _ := newSigner(testKey)
+	if got, want := sent[len(sent)-1], book.last["hyperliquid-testnet-"+sg.addr]; got != want {
+		t.Fatalf("last request used %d, saved %d", got, want)
+	}
+}
+
+// If the nonce cannot be saved, nothing is signed and nothing is sent.
+func TestNonceSaveFailureSendsNothing(t *testing.T) {
+	v, d := newVenue(t)
+	v.reply = statuses("success")
+	d.cfg.Nonce = (&nonceBook{fail: errors.New("disk full")}).next
+	err := d.CancelOrder(context.Background(), "BTC", "1", "")
+	if err == nil || !strings.Contains(err.Error(), "disk full") || len(v.bodies) != 0 {
+		t.Fatalf("err %v, %d requests sent", err, len(v.bodies))
+	}
+}
+
+// Two drivers of one signer that share the saved nonces never repeat one,
+// even when the second one's clock is behind.
+func TestTwoDriversNeverReuseANonce(t *testing.T) {
+	v, d1 := newVenue(t)
+	v.reply = statuses("success")
+	book := &nonceBook{}
+	d1.cfg.Nonce = book.next
+	d2 := &Driver{cfg: d1.cfg, infoURL: d1.infoURL, exchURL: d1.exchURL, client: d1.client}
+	for i := 0; i < 4; i++ {
+		_ = d1.CancelOrder(context.Background(), "BTC", "1", "")
+		_ = d2.CancelOrder(context.Background(), "BTC", "1", "")
+	}
+	seen := map[uint64]bool{}
+	for _, n := range sentNonces(v) {
+		if seen[n] {
+			t.Fatalf("nonce %d sent twice: %v", n, sentNonces(v))
+		}
+		seen[n] = true
+	}
+	if len(seen) != 8 {
+		t.Fatalf("%d requests, want 8", len(seen))
+	}
+}
+
+// One count per signer address and network.
+func TestNonceKeyNamesSignerAndNetwork(t *testing.T) {
+	sg, _ := newSigner(testKey)
+	for _, testnet := range []bool{true, false} {
+		v, d := newVenue(t)
+		v.reply = statuses("success")
+		d.cfg.Testnet = testnet
+		book := &nonceBook{}
+		d.cfg.Nonce = book.next
+		_ = d.CancelOrder(context.Background(), "BTC", "1", "")
+		net := "mainnet"
+		if testnet {
+			net = "testnet"
+		}
+		if want := "hyperliquid-" + net + "-" + sg.addr; len(book.keys) != 1 || book.keys[0] != want {
+			t.Fatalf("key %v, want %s", book.keys, want)
+		}
+	}
+}
+
+// A driver built for real use must have somewhere to save nonces.
+func TestOpenNeedsANonceStore(t *testing.T) {
+	_, err := Open(exchangex.Config{APIKey: account, APISecret: testKey, Testnet: true})
+	if err == nil || !strings.Contains(err.Error(), "nonce") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := Open(exchangex.Config{APIKey: account, APISecret: testKey, Testnet: true, Nonce: (&nonceBook{}).next}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -139,6 +139,10 @@ type Config struct {
 	APIKey    string
 	APISecret string // the wallet private key on Hyperliquid
 	Testnet   bool
+	// Nonce saves and returns the next request nonce for a signer key, at
+	// least now. Hyperliquid needs it to survive restarts and to be shared by
+	// every process that signs for one wallet.
+	Nonce func(key string, now uint64) (uint64, error)
 }
 
 // Factory builds a driver.

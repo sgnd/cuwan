@@ -110,7 +110,7 @@ func (e *env) driver(name string) (store.Exchange, exchangex.Exchange, error) {
 	if !ok {
 		return x, nil, fmt.Errorf("secret %s must be KEY:SECRET", x.Secret)
 	}
-	d, err := openDriver(exchangex.Config{Venue: x.Venue, Market: x.Market, APIKey: key, APISecret: sec, Testnet: x.Testnet})
+	d, err := openDriver(exchangex.Config{Venue: x.Venue, Market: x.Market, APIKey: key, APISecret: sec, Testnet: x.Testnet, Nonce: e.st.NextNonce})
 	return x, d, err
 }
 

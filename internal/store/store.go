@@ -43,7 +43,8 @@ type State struct {
 	Secrets   map[string]string   `json:"secrets"`
 	Exchanges map[string]Exchange `json:"exchanges"`
 	Bots      map[string]Bot      `json:"bots"`
-	Runtimes  map[string]Runtime  `json:"runtimes"` // by bot name: one per bot
+	Runtimes  map[string]Runtime  `json:"runtimes"`         // by bot name: one per bot
+	Nonces    map[string]uint64   `json:"nonces,omitempty"` // last request nonce used, by signer and network
 	Audit     []Entry             `json:"audit"`
 }
 
@@ -211,6 +212,9 @@ func fill(st *State) *State {
 	if st.Runtimes == nil {
 		st.Runtimes = map[string]Runtime{}
 	}
+	if st.Nonces == nil {
+		st.Nonces = map[string]uint64{}
+	}
 	return st
 }
 
@@ -243,6 +247,34 @@ func (s *Store) save(st *State) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), filepath.Join(s.dir, fileName))
+}
+
+// maxNonceAhead is how far past the venue's time a nonce may be. Hyperliquid
+// accepts nonces within (T - 2 days, T + 1 day) of the block time, T; see
+// "Nonces and API wallets" in its API documentation
+// (https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/nonces-and-api-wallets).
+const maxNonceAhead = 24 * 3600 * 1000 // ms
+
+// NextNonce saves and returns the next request nonce for key: now, or one more
+// than the last saved when now is not ahead of it. It is saved before it is
+// returned, under the store lock, so a restart, a second process or a clock
+// that stepped back does not get a nonce that was used (but see the last case). A crash before the
+// request only skips one. A saved nonce that one more would put past
+// maxNonceAhead was made with a wrong clock and the venue cannot have taken it,
+// so now is used instead; otherwise one far-ahead signature would block the
+// signer for good. A nonce can then repeat if the clock is wrong only for a
+// moment between two requests; the venue refuses the second one.
+func (s *Store) NextNonce(key string, now uint64) (uint64, error) {
+	var n uint64
+	err := s.Update(func(st *State) error {
+		n = now
+		if next := st.Nonces[key] + 1; next > now && next <= now+maxNonceAhead {
+			n = next
+		}
+		st.Nonces[key] = n
+		return nil
+	})
+	return n, err
 }
 
 // Append adds an audit entry chained to the one before it.

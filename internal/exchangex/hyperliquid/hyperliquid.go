@@ -31,6 +31,9 @@ const testnetExchange = "https://api.hyperliquid-testnet.xyz/exchange"
 
 // Open builds a Hyperliquid driver.
 func Open(cfg exchangex.Config) (exchangex.Exchange, error) {
+	if cfg.Nonce == nil {
+		return nil, fmt.Errorf("hyperliquid: no place to save request nonces")
+	}
 	info, exch := mainnetInfo, mainnetExchange
 	if cfg.Testnet {
 		info, exch = testnetInfo, testnetExchange
@@ -50,10 +53,9 @@ type Driver struct {
 	exchURL string
 	client  *http.Client
 
-	mu        sync.Mutex
-	assets    map[string]int // coin -> index in meta.universe
-	lastNonce uint64
-	sg        *signer
+	mu     sync.Mutex
+	assets map[string]int // coin -> index in meta.universe
+	sg     *signer
 }
 
 // wallet returns the signer for the secret key.
@@ -101,16 +103,19 @@ func (d *Driver) asset(ctx context.Context, coin string) (int, error) {
 	return 0, fmt.Errorf("hyperliquid: unknown coin %s", coin)
 }
 
-// nonce is the time in ms, strictly increasing within this driver.
-func (d *Driver) nonce() uint64 {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	n := uint64(time.Now().UnixMilli())
-	if n <= d.lastNonce {
-		n = d.lastNonce + 1
+// nonce is the time in ms, strictly increasing. It is saved (cfg.Nonce)
+// before the request that uses it, per signer address and network, so it
+// survives a restart and is shared by processes on one cuwan folder.
+func (d *Driver) nonce(sg *signer) (uint64, error) {
+	net := "mainnet"
+	if d.cfg.Testnet {
+		net = "testnet"
 	}
-	d.lastNonce = n
-	return n
+	n, err := d.cfg.Nonce("hyperliquid-"+net+"-"+sg.addr, uint64(time.Now().UnixMilli()))
+	if err != nil {
+		return 0, fmt.Errorf("hyperliquid: save nonce: %w", err)
+	}
+	return n, nil
 }
 
 // exchange signs and posts an L1 action, then decodes response.data.
@@ -119,7 +124,10 @@ func (d *Driver) exchange(ctx context.Context, action omap, data any) error {
 	if err != nil {
 		return err
 	}
-	n := d.nonce()
+	n, err := d.nonce(sg)
+	if err != nil {
+		return err
+	}
 	sig, err := sg.signL1(action, n, !d.cfg.Testnet)
 	if err != nil {
 		return err
