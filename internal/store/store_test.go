@@ -191,3 +191,103 @@ func TestSumPartsAreFramed(t *testing.T) {
 		t.Fatal("two splits of the same bytes give the same sum")
 	}
 }
+
+// A restart with the clock stepped back never gives a nonce the venue has seen.
+func TestNextNonceSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	first, err := open(t, dir).NextNonce("hl-testnet-0xa", 1000)
+	if err != nil || first != 1000 {
+		t.Fatalf("first %d (%v)", first, err)
+	}
+	second, err := open(t, dir).NextNonce("hl-testnet-0xa", 400) // a new process, clock behind
+	if err != nil || second != 1001 {
+		t.Fatalf("after restart %d (%v), want 1001", second, err)
+	}
+}
+
+// A crash after the save and before the request only skips one number.
+func TestNextNonceCrashSkipsOne(t *testing.T) {
+	dir := t.TempDir()
+	lost, _ := open(t, dir).NextNonce("k", 50) // saved, never sent
+	next, err := open(t, dir).NextNonce("k", 50)
+	if err != nil || next != lost+1 {
+		t.Fatalf("next %d (%v), want %d", next, err, lost+1)
+	}
+}
+
+// Two processes on one folder never get the same nonce. Each Store value
+// takes the file lock on its own descriptor, as two processes do.
+func TestNextNonceTwoProcesses(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	seen := map[uint64]int{}
+	var wg sync.WaitGroup
+	for p := 0; p < 2; p++ {
+		s := open(t, dir)
+		for g := 0; g < 4; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 10; i++ {
+					n, err := s.NextNonce("k", 1)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					mu.Lock()
+					seen[n]++
+					mu.Unlock()
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	if len(seen) != 80 {
+		t.Fatalf("%d distinct nonces for 80 calls", len(seen))
+	}
+}
+
+// The clock leads when it is ahead, and each signer has its own count.
+func TestNextNonceFollowsClockPerKey(t *testing.T) {
+	s := open(t, t.TempDir())
+	_, _ = s.NextNonce("a", 10)
+	if n, _ := s.NextNonce("a", 500); n != 500 {
+		t.Fatalf("clock ahead gave %d", n)
+	}
+	if n, _ := s.NextNonce("b", 3); n != 3 {
+		t.Fatalf("other signer gave %d", n)
+	}
+}
+
+// One signature made while the clock was far ahead must not block the signer
+// for good: a saved nonce past the venue's window is dropped.
+func TestNextNonceFarAheadRecovers(t *testing.T) {
+	s := open(t, t.TempDir())
+	now := uint64(1_800_000_000_000)
+	month := uint64(30 * 24 * 3600 * 1000)
+	if n, _ := s.NextNonce("k", now+month); n != now+month {
+		t.Fatalf("clock ahead gave %d", n)
+	}
+	if n, err := s.NextNonce("k", now); err != nil || n != now {
+		t.Fatalf("after the clock was fixed: %d (%v), want %d", n, err, now)
+	}
+	if n, _ := s.NextNonce("k", now); n != now+1 {
+		t.Fatalf("then it counts up again: %d", n)
+	}
+}
+
+// A saved nonce a little ahead of now (inside the window) still counts up.
+func TestNextNonceSlightlyAheadCountsUp(t *testing.T) {
+	s := open(t, t.TempDir())
+	now := uint64(1_800_000_000_000)
+	_, _ = s.NextNonce("k", now+3_600_000) // one hour ahead
+	if n, _ := s.NextNonce("k", now); n != now+3_600_001 {
+		t.Fatalf("got %d, want %d", n, now+3_600_001)
+	}
+	// exactly at the edge of the window: saved+1 would pass it, so use now
+	s2 := open(t, t.TempDir())
+	_, _ = s2.NextNonce("k", now+maxNonceAhead)
+	if n, _ := s2.NextNonce("k", now); n != now {
+		t.Fatalf("at the edge got %d, want %d", n, now)
+	}
+}

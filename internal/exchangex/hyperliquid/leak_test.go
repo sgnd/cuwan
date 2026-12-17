@@ -12,7 +12,7 @@ import (
 )
 
 func leakDriver(url string, c *http.Client) *Driver {
-	return &Driver{cfg: exchangex.Config{APIKey: account, APISecret: testKey, Testnet: true},
+	return &Driver{cfg: exchangex.Config{APIKey: account, APISecret: testKey, Testnet: true, Nonce: (&nonceBook{}).next},
 		infoURL: url + "/info", exchURL: url + "/exchange", client: c}
 }
 
