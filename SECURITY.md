@@ -17,9 +17,9 @@ changed.
 
 ## What counts
 
-- Reading a vault secret without a human approving it (JSON output, errors, logs).
+- Reading a stored secret without a human approving it (JSON output, errors, logs).
 - An AI agent seeing secret values that should stay `[hidden]` / `secret:NAME`.
-- Tampering with `~/.cuwan/store.db` that goes unnoticed.
+- Tampering with `~/.cuwan/store.sealed` that goes unnoticed.
 - Changing `CUWAN_HOME` for an agent without a person's yes.
 - Live trading with a withdrawal-capable API key when the venue can detect it.
 
@@ -29,18 +29,15 @@ changed.
   never on argv. Agent output shows `[hidden]` / `[secret:NAME]` only.
 - **Binance (native live):** create an API key with spot and/or futures
   trading only. Disable withdrawals. Prefer IP allowlists.
-- **Hyperliquid (native paper):** keep the trading wallet private key only
-  in the vault. Prefer an API wallet with limited permissions when the
+- **Hyperliquid (testnet only):** keep the trading wallet private key only
+  in the sealed store. Prefer an API wallet with limited permissions when the
   venue supports it.
-- **Other registered venues:** paper uses public tickers where wired; live
-  trading stays off until a native/library adapter is enabled for that id.
 
 ## Local store
 
-Home is mode `0700`. The sealed SQLite file is `0600`. Master key defaults
-to the OS keychain; passphrase (`CUWAN_VAULT_PASS`) and `store.key` are
-supported. Unlock env vars are stripped from the process so children never
-inherit them. There is no sync daemon in the OSS CLI.
+Home is mode `0700`. The sealed store file `store.sealed` is `0600`. Its key
+is kept in the macOS keychain or the Linux Secret Service; cuwan has no key
+file and no passphrase option. There is no sync daemon in the OSS CLI.
 
 ## Safety rules that hold for AI agents
 

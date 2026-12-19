@@ -30,11 +30,8 @@ about 4,600 lines of Go, small enough to read in an afternoon.
 
 ## Install
 
-```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | sh
-```
-
-Or from source:
+There is no packaged release yet, so `install.sh` has nothing to download.
+Build it from source:
 
 ```bash
 git clone https://github.com/sgnd/cuwan.git
