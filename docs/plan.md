@@ -18,14 +18,17 @@ and refills each side as the price moves.
 
 | Value | What it means for cuwan |
 |---|---|
-| Open source, for transparency | The CLI is AGPL. Every order decision is code you can read; there is no hidden engine. |
+| Open source, for transparency | The CLI is AGPL. Every order decision is code you can read. |
 | Self-hosted, for ownership | Bots, keys and history live in `~/.cuwan`. cuwan needs no cuwan server. |
 | Private, for protection | cuwan talks only to the exchanges you add. |
 | Secure, for trust | Keys are sealed on your machine. A key that can withdraw is refused, leverage is capped, and live orders need a person. |
 | Cloud, for convenience | The paid plan keeps a bot running while your computer is off. Optional. |
-| Commercial, for sustainability | The paid plan and a commercial licence for the CLI pay for the work. |
+| Commercial, for sustainability | The paid plan and a commercial license for the CLI pay for the work. |
 
 cuwan is a tool. It gives no trading advice and never holds your funds.
+
+A grid bot can lose money. The guards limit some losses and do not prevent
+them; a close that fails halts the bot and tells you.
 
 ## Works today
 
@@ -35,13 +38,13 @@ On `main`. There is no release yet: build it from source (see the README).
 |---|---|
 | Exchanges | Binance spot and USD-M futures, live or on testnet. Hyperliquid perpetuals on testnet. Every exchange is added as `--live` or `--testnet`, never by default (`exchange add`, `exchange list`). |
 | Key check | `exchange test` refuses a key that can withdraw or transfer funds. |
-| Keys | `secret set` reads a key from standard input and seals it with AES-256-GCM in `~/.cuwan`. The store key is kept in the macOS keychain or the Linux Secret Service. Output shows `[secret:NAME]`, never the value. |
+| Keys | `secret set` reads a key from standard input and seals it with AES-256-GCM in `~/.cuwan`. The store key is kept in the macOS keychain or the Linux Secret Service. Output shows `[hidden]` or `[secret:NAME]`, never the value. |
 | Bots | Define a grid (`bot add`, `edit`, `list`, `show`, `rm`): symbol, lower and upper price, number of levels, order size or a quote amount, leverage on futures. |
 | Range exits | When the price leaves the range: wait (`--on-exit pause`, the default), close and stop (`stop`), or move the range (`trail`). `--take-profit` and `--stop-loss` close and stop. |
 | Run | `run start --dry-run` shows every order and sends nothing. `run start` places the grid and keeps it full: each filled order gets one counter order. A restarted run finds its orders again by client order ID. `run stop --flatten` cancels the grid and closes the bot's own position. |
-| Guards | Leverage is at most 20x. On futures, a reduce-only close fires before the liquidation price; on spot, a bot stops 5% below its range. Six failed steps in a row halt the bot and cancel its orders. None of these can be turned off. |
+| Guards | Leverage is at most 20x. On futures, a reduce-only close is sent before the liquidation price; on spot, a bot sells back what it bought and stops 5% below its range. Six failed steps in a row halt the bot and cancel its orders. None of these can be turned off. |
 | Read | `orders`, `positions` and `balance` read the exchange. `audit` lists what cuwan did and who asked. |
-| Agents | `CUWAN_AGENT=1` gives JSON. An agent never starts a live run: it gets `NEEDS_PERSON`. `guide install` writes the cuwan skill for Claude Code, Codex, Cursor and Gemini CLI; `schema` lists every command. |
+| Agents | `CUWAN_AGENT=1` gives JSON. With `CUWAN_AGENT=1`, or without a terminal, an agent gets `NEEDS_PERSON` for a live run. An agent that drives a real terminal looks like a person (a known limit, see SECURITY.md). `guide install` writes the cuwan skill for Claude Code, Codex, Cursor and Gemini CLI; `schema` lists every command. |
 | Platforms | macOS and Linux, amd64 and arm64. |
 
 ## Comes next
@@ -51,14 +54,17 @@ In this order.
 | Step | What it adds |
 |---|---|
 | First release | A recorded testnet run on Binance, then the first tagged release, so `install.sh` works. Signed checksums that `install.sh` verifies, as komando does. |
+| A stricter person check | An agent that drives a real terminal is told apart from a person, so a live start cannot be confirmed by an agent. |
 | One command structure | The same grammar as komando: `cuwan exchange PROVIDER VERB NAME` for the exchanges you connect, `cuwan NOUN VERB` for cuwan's own things, in one clean change with the skill, AGENTS.md and README. |
 | Try before you risk money | Paper trading on live public prices, a backtest of a grid on past candles, and a profit report per bot (realised, unrealised, fees). |
 | Agents over MCP | A local MCP server over the same commands, with the same guards: live orders still need a person. |
-| Alerts | Fills, stops, halts and the protective close sent to a channel you own: ntfy, Telegram or a webhook. |
+| Alerts | Fills, stops, halts and the preventive close sent to a channel you own: ntfy, Telegram or a webhook. |
 | A range from the market | `bot draft-range` proposes a range from the recent price range and volatility, by fixed rules. |
 | A bot that outlives the terminal | Live runs keep going after the terminal closes, as a background process on your machine. |
 | Backup and move | Export bots and history to a file and import them on another machine. Keys stay out of the file. |
-| Hyperliquid live | After its testnet run is recorded. |
+| No telemetry, proven | A test that the CLI makes no call to a cuwan host. |
+| Security review | A review of the key store, the live loop and the exchange drivers. |
+| Hyperliquid live | After its testnet run is recorded and its key check and signing are confirmed on testnet. |
 
 Later:
 
@@ -70,8 +76,7 @@ Later:
 ## Paid plan
 
 The CLI stays complete without an account. The paid plan adds what needs a
-server or a phone. It lives in `efolusi/cuwan-cloud` (the hosted service
-and the web app) and `efolusi/cuwan-apps` (iPhone and iPad). There is no
+server or a phone. It lives in separate repositories that are not public. There is no
 desktop app: the web app covers desk work. It starts after the first
 release of the CLI.
 
@@ -84,6 +89,10 @@ release of the CLI.
 | Approve a live start from the phone | iPhone and iPad app |
 | Your bots and history on all your devices; exchange keys are not synced | Cloud |
 | Sign in with your Efolusi account, the same one other Efolusi products use | Efolusi account and billing |
+
+A bot that runs in the cloud needs its exchange key on the hosted service.
+How that key is kept is not designed yet; it will be written here before
+the cloud plan opens.
 
 None of the paid plan is built yet. Login and billing come from the shared
 Efolusi account and billing service and are never built into cuwan.
