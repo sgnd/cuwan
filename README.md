@@ -108,6 +108,6 @@ of your version under the same license.
 Want to build cuwan into a closed-source product, or does your company
 not allow AGPL software? A [commercial license](COMMERCIAL_LICENSE.md) is
 available. Contributors sign a short
-[Contributor License Agreement](CLA.md) once.
+[Contributor License Agreement](CLA.md) in each pull request.
 
 © Sugeng Agung Suganda
