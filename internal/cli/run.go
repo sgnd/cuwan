@@ -54,9 +54,9 @@ func (e *env) saver(rt *store.Runtime) live.Saver {
 }
 
 func runStart(args []string) int {
-	f, err := parse(args, nil, []string{"yes", "dry-run"})
+	f, err := parse(args, nil, []string{"dry-run"})
 	if err == nil {
-		_, err = needOne(f, "cuwan run start NAME [--dry-run] [--yes]")
+		_, err = needOne(f, "cuwan run start NAME [--dry-run]")
 	}
 	if err != nil {
 		return out.Fail("run.start", err, 2)
@@ -95,9 +95,9 @@ func start(e *env, f *flags) int {
 	if bot.Futures {
 		lev = fmt.Sprintf("%gx futures", live.CapLeverage(bot.Leverage))
 	}
-	q := fmt.Sprintf("start live bot %s on %s (%s, %s, %s, %d levels %g-%g) at about %g?",
+	q := fmt.Sprintf("Start live bot %q on %q (%s, %s, %s, %d levels %g-%g) at about %g?",
 		bot.Name, x.Name, x.Venue, lev, size, bot.Levels, bot.Lower, bot.Upper, t.Price)
-	if err := confirm(f, "cuwan run start "+bot.Name, q); err != nil {
+	if err := confirm("cuwan run start "+bot.Name, q, "Start"); err != nil {
 		return out.Fail("run.start", err, 1)
 	}
 	// Fail closed: a live run needs a key proven unable to withdraw.
@@ -263,14 +263,18 @@ func runStatus(args []string) int {
 }
 
 func runStop(args []string) int {
-	f, err := parse(args, nil, []string{"yes", "flatten"})
+	f, err := parse(args, nil, []string{"flatten"})
 	if err == nil {
-		_, err = needOne(f, "cuwan run stop NAME [--flatten] [--yes]")
+		_, err = needOne(f, "cuwan run stop NAME [--flatten]")
 	}
 	if err != nil {
 		return out.Fail("run.stop", err, 2)
 	}
-	if err := confirm(f, "cuwan run stop "+strings.Join(args, " "), "stop live bot "+f.pos[0]+"?"); err != nil {
+	q := fmt.Sprintf("Stop live bot %q and cancel its orders?", f.pos[0])
+	if f.set["flatten"] {
+		q = fmt.Sprintf("Stop live bot %q, cancel its orders and close its position?", f.pos[0])
+	}
+	if err := confirm("cuwan run stop "+strings.Join(args, " "), q, "Stop"); err != nil {
 		return out.Fail("run.stop", err, 1)
 	}
 	return withEnv("run.stop", func(e *env) int { return stop(e, f.pos[0], f.set["flatten"]) })

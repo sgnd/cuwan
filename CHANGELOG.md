@@ -7,6 +7,12 @@ its highlights; the sections below them give the details. Versions follow
 
 ## Unreleased
 
+### Changed
+
+- `run start`, `run stop`, `bot rm` and `secret rm` ask a person every
+  time: in a window on macOS, at the terminal on Linux. Their `--yes` flag
+  is removed.
+
 ### Fixed
 
 - Hyperliquid: the request nonce is saved in the sealed store, per signer
@@ -16,6 +22,10 @@ its highlights; the sections below them give the details. Versions follow
   one. Two folders or two computers with one wallet do not share the count,
   and an older cuwan run beside this one drops the saved nonces: do not run
   both. A saved nonce more than a day ahead (Hyperliquid's limit) is ignored.
+
+### Security
+
+- A security fix for AI agent runs.
 
 ## v0.0.1 - 2026-11-22
 

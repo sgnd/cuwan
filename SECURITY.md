@@ -39,14 +39,22 @@ Home is mode `0700`. The sealed store file `store.sealed` is `0600`. Its key
 is kept in the macOS keychain or the Linux Secret Service; cuwan has no key
 file and no passphrase option. There is no sync daemon in the OSS CLI.
 
-## Safety rules that hold for AI agents
+| | macOS | Linux |
+|---|---|---|
+| Who can read the store key | Every read asks you in a keychain window. Never choose "Always Allow" there: cuwan reads the key through the `security` tool, so that choice lets any program that runs `security` read it without asking. | Any program that runs as you, while your keyring is unlocked. The Secret Service asks nobody. |
+| So a program that runs as you, such as an AI agent | cannot open the store unless you allow the keychain read. | can read the store key, open the store and read your exchange keys. cuwan cannot stop that. Run agents as another user, or in a container without your session bus. |
 
-- An AI agent cannot start, stop or remove anything: it gets NEEDS_PERSON.
-  A person types the yes at their own terminal (`/dev/tty`); stdin is never
-  read as the answer.
-- On macOS the store key asks the person on every read. Never choose
-  "Always Allow" on that keychain prompt: it would let cuwan, and anything
-  that runs as cuwan, read the key without asking. On Linux the Secret
-  Service hands it to any process of the user once the keyring is unlocked.
-- Known limit: an agent that drives a real terminal (a pty) looks like a
-  person to cuwan. Run agents without a terminal, or with `CUWAN_AGENT=1`.
+## The person's yes
+
+`cuwan run start`, `run stop`, `bot rm` and `secret rm` ask a person every
+time. No flag skips the question.
+
+| | macOS | Linux |
+|---|---|---|
+| Where the yes is given | A window of its own, with Cancel as the default button. It closes as a no after two minutes. | Typed at the terminal (`/dev/tty`). Stdin is never read as the answer. |
+| An AI agent that drives a terminal | cannot answer the window, unless that terminal app has the Accessibility permission (System Settings, Privacy & Security): then any program in it can click the button. | can type the yes, like a person. Run agents without a terminal. |
+| An AI agent that controls the screen | can click the button, like a person. | can type the yes. |
+| No window or no terminal | Nothing is done. Over SSH the answer is NEEDS_PERSON. | Nothing is done. |
+
+An agent that sets `CUWAN_AGENT=1`, or whose output is not a terminal, gets
+NEEDS_PERSON with the command before any question is asked.

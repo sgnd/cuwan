@@ -31,7 +31,8 @@ person's yes.
 - No passphrase mode and no key file. When the key store fails, cuwan stops.
 - macOS: the item trusts no app (`-T ""`), so every read of the key asks the
   person. Linux: the Secret Service gives the key to any process of the
-  user once the keyring is unlocked; that is a known limit.
+  user once the keyring is unlocked; cuwan cannot stop that. What this
+  means for an AI agent is in [SECURITY.md](../../SECURITY.md).
 - Windows has no backend yet, so there is no Windows build.
 
 ## Secrets
@@ -45,11 +46,19 @@ person's yes.
 
 ## Agents
 
-- `run start`, `run stop`, `bot rm` and `secret rm` need a person. An agent
-  (`CUWAN_AGENT=1`, or output that is not a terminal) gets NEEDS_PERSON with
-  the command, with or without `--yes`. The person's answer is read from
-  `/dev/tty`, never from stdin; without a terminal there is no yes. `--yes`
-  only skips the question for a person at a terminal.
+- `run start`, `run stop`, `bot rm` and `secret rm` need a person's yes,
+  asked every time (`confirm` in `internal/cli/cli.go`). No flag skips it.
+- An agent that says it is one (`CUWAN_AGENT=1`, or output that is not a
+  terminal) gets NEEDS_PERSON with the command before any question.
+- A terminal cannot tell a person from an agent that drives one. On macOS
+  the yes is given in a window (`osascript`, `internal/cli/window.go`), which
+  such an agent cannot answer; without a window (SSH) there is no yes. On
+  Linux the yes is typed at `/dev/tty`, never read from stdin; without a
+  terminal there is no yes, and an agent that drives a terminal can type
+  it. The table in [SECURITY.md](../../SECURITY.md) says what each system
+  stops.
+- Names in the question (bot, exchange, secret) are quoted, so a name
+  cannot add lines of its own to the question.
 - A live run refuses a key that can withdraw or transfer, and refuses when
   the permission check fails.
 - `guide install` writes into the home folder only for a person; an agent

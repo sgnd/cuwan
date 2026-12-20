@@ -1,5 +1,6 @@
 // Package cli wires cuwan's commands.
-//   - a person at a terminal may be asked to confirm
+//   - a person gives the yes for a live run, a stop or a removal: in a
+//     window on macOS, typed at the terminal on Linux
 //   - an AI agent or a script is never prompted; a missing yes is an error
 package cli
 
@@ -11,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +33,7 @@ var (
 	masterKey  = keychain.Key
 	openDriver = exchangex.Open
 	isAgent    = out.Agent
+	goos       = runtime.GOOS
 	openTTY    = func() (io.ReadWriteCloser, error) {
 		return os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	}
@@ -96,7 +99,9 @@ func printHelp() {
 	fmt.Println(`cuwan: grid bots on your own machine, for people and AI agents
 
 State lives in ~/.cuwan (CUWAN_HOME), sealed with a key in the system key
-store. AI agents set CUWAN_AGENT=1 for JSON and no prompts.
+store. AI agents set CUWAN_AGENT=1 for JSON and no prompts. A live start,
+a stop and a removal ask a person every time: in a window on macOS, at the
+terminal on Linux.
 
 Commands:`)
 	for _, c := range Commands() {
@@ -216,23 +221,35 @@ func needOne(f *flags, usage string) (string, error) {
 	return f.pos[0], nil
 }
 
-// confirm asks the person at the terminal. An AI agent never gives the
-// yes, with or without --yes: it gets NEEDS_PERSON and the command for the
-// person to type. The answer is read from the terminal device, never from
-// stdin, and without a terminal there is no yes. --yes skips the question
-// only for a person at a terminal.
-func confirm(f *flags, command, question string) error {
+// confirm gets a person's yes for a live run, a stop or a removal. yes
+// labels the button that allows. There is no flag that skips the question.
+//
+// A terminal cannot tell a person from an AI agent that drives one, so on
+// macOS the person answers in a window of their own, which an agent in a
+// terminal cannot answer. On Linux the person types the yes at the
+// terminal device, never on stdin; an agent that drives a terminal can
+// type it too (see SECURITY.md). An agent that says it is one (CUWAN_AGENT
+// or output that is not a terminal) gets NEEDS_PERSON before any question,
+// with the command for the person to run.
+func confirm(command, question, yes string) error {
 	if isAgent() {
-		return fmt.Errorf("NEEDS_PERSON: a person runs this at their terminal: %s", command)
+		return fmt.Errorf("NEEDS_PERSON: a person runs this: %s", command)
+	}
+	if goos == "darwin" {
+		allowed, shown := askInWindow(question, yes)
+		if !shown {
+			return fmt.Errorf("NEEDS_PERSON: a person runs this at the Mac's own screen, where cuwan asks in a window: %s", command)
+		}
+		if !allowed {
+			return errors.New("not confirmed; nothing was done")
+		}
+		return nil
 	}
 	tty, err := openTTY()
 	if err != nil {
 		return fmt.Errorf("this needs a person at a terminal (%v); nothing was done", err)
 	}
 	defer func() { _ = tty.Close() }()
-	if f.set["yes"] {
-		return nil
-	}
 	_, _ = fmt.Fprintf(tty, "%s [y/N] ", question)
 	line, _ := bufio.NewReader(tty).ReadString('\n')
 	line = strings.ToLower(strings.TrimSpace(line))

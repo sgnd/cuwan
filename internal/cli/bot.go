@@ -178,14 +178,14 @@ func botShow(args []string) int {
 }
 
 func botRm(args []string) int {
-	f, err := parse(args, nil, []string{"yes"})
+	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan bot rm NAME [--yes]")
+		_, err = needOne(f, "cuwan bot rm NAME")
 	}
 	if err != nil {
 		return out.Fail("bot.rm", err, 2)
 	}
-	if err := confirm(f, "cuwan bot rm "+f.pos[0], "remove bot "+f.pos[0]+"?"); err != nil {
+	if err := confirm("cuwan bot rm "+f.pos[0], fmt.Sprintf("Remove bot %q?", f.pos[0]), "Remove"); err != nil {
 		return out.Fail("bot.rm", err, 1)
 	}
 	return withEnv("bot.rm", func(e *env) int {
