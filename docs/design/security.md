@@ -32,7 +32,7 @@ person's yes.
 - macOS: the item trusts no app (`-T ""`), so every read of the key asks the
   person. Linux: the Secret Service gives the key to any process of the
   user once the keyring is unlocked; that is a known limit.
-- Windows has no backend yet, so there is no Windows build (CW26).
+- Windows has no backend yet, so there is no Windows build.
 
 ## Secrets
 
@@ -65,7 +65,7 @@ to the venue it trades on. Where each part stands:
 | Store encryption | AES-256-GCM, key from HKDF-SHA256 | 256-bit symmetric key: holds |
 | Store key | 32 random bytes from `crypto/rand`, in the system key store | 256-bit generated secret: holds |
 | Venue transport | HTTPS from Go's `crypto/tls`, which offers X25519MLKEM768 by default | hybrid post-quantum key exchange when the venue's server supports it; cuwan cannot force it |
-| Venue order signing | Binance: HMAC-SHA256 with the API secret. Hyperliquid: secp256k1 ECDSA | HMAC-SHA256 holds. secp256k1 has no post-quantum option; it waits on the venue (CW17) |
+| Venue order signing | Binance: HMAC-SHA256 with the API secret. Hyperliquid: secp256k1 ECDSA | HMAC-SHA256 holds. secp256k1 has no post-quantum option; it waits on the venue |
 | Error text and logs | every driver error is cleaned of keys, secrets and signed queries | keeps secrets out of output a person or agent copies |
 
 cuwan never asks a person to choose a key or a pairing secret. A secret

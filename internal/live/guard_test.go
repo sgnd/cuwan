@@ -116,7 +116,7 @@ func spotFilled(t *testing.T, free float64) (*book, *store.Runtime, Saver) {
 	return b, rt, save
 }
 
-// CW25: spot flatten sells the base asset the bot bought.
+// Spot flatten sells the base asset the bot bought.
 func TestSpotFlattenSellsBack(t *testing.T) {
 	b, rt, save := spotFilled(t, 5)
 	if err := Flatten(context.Background(), gridBot, b, rt, save); err != nil {
