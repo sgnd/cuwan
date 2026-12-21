@@ -38,6 +38,7 @@ type fakeEx struct {
 	canceled map[string]bool
 	onPlace  func(n int)   // called after the venue took the nth order
 	hang     chan struct{} // when set, a cancel waits for its context or for hang to close
+	badReads int           // this many order status reads fail first
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -115,6 +116,10 @@ func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 	return nil
 }
 func (f *fakeEx) OrderStatus(_ context.Context, _, id, cid string) (exchangex.Order, error) {
+	if f.badReads > 0 {
+		f.badReads--
+		return exchangex.Order{}, errors.New("fake: the venue did not answer")
+	}
 	if f.filled(cid) {
 		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled", Filled: f.orders[cid].Qty}, nil
 	}
@@ -818,5 +823,44 @@ func TestDriverGetsSavedNonces(t *testing.T) {
 	}
 	if n, err := cfg.Nonce("k", now); err != nil || n != far+1 {
 		t.Fatalf("after restart %d %v, want %d", n, err, far+1)
+	}
+}
+
+// Two bots whose names differ only in case would share one lock file on a
+// disk that ignores case, the default on macOS: one bot's `run stop` would
+// signal the other's loop. A new bot with such a name is refused, and a
+// store that already holds such a pair starts neither until one is removed.
+func TestBotNamesThatDifferOnlyInCase(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	setup(t, fx)
+	asPerson(t, "y")
+	add := []string{"bot", "add", "G", "--exchange", "fx", "--symbol", "S", "--lower", "1", "--upper", "5", "--levels", "4", "--order-size", "1", "--leverage", "3"}
+	if code, e := call(t, add...); code == 0 || !strings.Contains(e.Error, `"g"`) {
+		t.Fatalf("bot G added beside bot g: %d %+v", code, e)
+	}
+	add[2] = "h"
+	if code, e := call(t, add...); code != 0 {
+		t.Fatalf("bot h: %+v", e)
+	}
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Update(func(s *store.State) error {
+		if _, ok := s.Bots["G"]; ok {
+			t.Error("bot G was stored")
+		}
+		b := s.Bots["g"]
+		b.Name = "G"
+		s.Bots["G"] = b // as an earlier cuwan could store it
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"g", "G"} {
+		fx.calls = nil
+		if code, e := call(t, "run", "start", name); code == 0 || !strings.Contains(e.Error, "differ only in case") || len(fx.calls) != 0 {
+			t.Errorf("run start %s: %d %+v %v", name, code, e, fx.calls)
+		}
 	}
 }

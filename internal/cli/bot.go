@@ -102,6 +102,9 @@ func botSave(cmd string, args []string, create bool) int {
 			if create && exists {
 				return fmt.Errorf("bot %s exists; use `cuwan bot edit`", f.pos[0])
 			}
+			if twin, ok := caseTwin(s, f.pos[0]); create && ok {
+				return fmt.Errorf("bot %q exists, and bot names that differ only in case would share one lock on macOS; choose another name", twin)
+			}
 			if !create && !exists {
 				return fmt.Errorf("no bot %q", f.pos[0])
 			}
@@ -206,6 +209,18 @@ func botRm(args []string) int {
 		out.Print(os.Stdout, "bot.rm", map[string]string{"name": f.pos[0]}, "removed "+f.pos[0])
 		return 0
 	})
+}
+
+// caseTwin returns another bot whose name differs from name only in case.
+// The two would share one lock file on a disk that ignores case, the
+// default on macOS, so `run stop` of one would signal the other's loop.
+func caseTwin(s *store.State, name string) (string, bool) {
+	for other := range s.Bots {
+		if other != name && strings.EqualFold(other, name) {
+			return other, true
+		}
+	}
+	return "", false
 }
 
 // fitMarket sets the bot's futures flag from its exchange's market (it is

@@ -64,11 +64,17 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   exchange answers within 30 seconds, so none waits on the book unwatched
   (`start` and `runLoop` in `internal/cli/run.go`). SIGINT, SIGTERM and
   SIGHUP halt the bot that way from the moment `run start` holds the bot's
-  lock; `run stop` sends SIGTERM to the process ID the loop wrote into the
-  bot's lock file (`internal/live/lock.go`). Only an end the process does
-  not see or does not catch (`kill -9`, SIGQUIT, a crash) leaves orders on
-  the book. What each end leaves on the exchange is in
-  [SECURITY.md](../../SECURITY.md#what-ends-a-live-loop).
+  lock; `run stop` sends SIGTERM to the process ID that `run start` writes
+  into the bot's lock file right after it catches those signals
+  (`internal/live/lock.go`), so it reaches a start that still places the
+  grid or resumes. A resume that fails and an audit entry that cannot be
+  written once orders are on the exchange halt the bot too. Two bot names
+  that differ only in case would share one lock file on a disk that
+  ignores case, the default on macOS: `bot add` refuses such a name, and
+  `run start` refuses either bot of a pair an earlier cuwan stored. Only
+  an end the process does not see or does not catch (`kill -9`, SIGQUIT, a
+  crash) leaves orders on the book. What each end leaves on the exchange
+  is in [SECURITY.md](../../SECURITY.md#what-ends-a-live-loop).
 - Names in the question (bot, exchange, secret) are quoted, so a name
   cannot add lines of its own to the question.
 - A live run refuses a key that can withdraw or transfer, and refuses when

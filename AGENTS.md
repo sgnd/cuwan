@@ -37,7 +37,7 @@ Always set `CUWAN_AGENT=1`: cuwan then never asks you a question and emits JSON 
 - `cuwan positions`: positions on a venue account
 - `cuwan run start`: start or resume a live bot in the foreground; Ctrl-C, SIGTERM or SIGHUP cancels its orders and halts it, also while it places the grid (`kill -9` leaves them) (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON; `--dry-run` sends nothing)
 - `cuwan run status`: a bot's saved runtime
-- `cuwan run stop`: end a bot's live loop and cancel its orders; `--flatten` also closes its own position (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
+- `cuwan run stop`: end a bot's live loop and cancel its orders, also while `run start` places the grid or resumes; `--flatten` also closes its own position (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan schema`: the command list and the guard values
 - `cuwan secret list`: list secret names
 - `cuwan secret rm`: remove a secret no exchange uses (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
