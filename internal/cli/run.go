@@ -38,8 +38,9 @@ var loopSignals = func() (<-chan os.Signal, func()) {
 var stopWait = 60 * time.Second
 
 // haltWait bounds the cancels of a halt, so a loop ended by a signal lets
-// go well within stopWait even when the venue does not answer.
-const haltWait = 30 * time.Second
+// go well within stopWait even when the venue does not answer. Tests
+// shorten it.
+var haltWait = 30 * time.Second
 
 // signalLoop asks the live loop with this process ID to end. Tests replace
 // it, so no test signals a real process.

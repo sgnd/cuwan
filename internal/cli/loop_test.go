@@ -160,6 +160,35 @@ func TestSignalCancelsOrdersAndHalts(t *testing.T) {
 	}
 }
 
+// A halt waits for the venue at most haltWait. A venue that never answers
+// a cancel still lets the loop end: the bot is halted, and the reason names
+// every order that was not cancelled.
+func TestHaltGivesUpOnAVenueThatDoesNotAnswer(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	_, sig, done := liveLoop(t, fx)
+	hang, prevWait := make(chan struct{}), haltWait
+	t.Cleanup(func() { close(hang); haltWait = prevWait })
+	haltWait = 50 * time.Millisecond
+	fx.hang = hang
+	sig <- syscall.SIGTERM
+	if code := ended(t, done); code == 0 {
+		t.Error("exit code 0 after a signal")
+	}
+	rt := savedRuntime(t)
+	reason := rt.Meta["halt_reason"]
+	if rt.Status != "halted" || !strings.Contains(reason, "cancelling also failed") {
+		t.Fatalf("status %q, reason %q", rt.Status, reason)
+	}
+	if len(rt.Orders) != 5 {
+		t.Fatalf("%d orders, want the 5 grid orders", len(rt.Orders))
+	}
+	for _, o := range rt.Orders {
+		if !strings.Contains(reason, o.ClientOID) {
+			t.Errorf("the reason does not name %s: %q", o.ClientOID, reason)
+		}
+	}
+}
+
 // `run stop`, after the person's yes, ends a running loop with a signal,
 // takes the lock it lets go and does the rest: it marks the bot stopped,
 // and with --flatten closes the bot's own position.

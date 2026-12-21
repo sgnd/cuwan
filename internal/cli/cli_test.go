@@ -36,7 +36,8 @@ type fakeEx struct {
 	leverage float64
 	book     bool // placed orders stay open on the book until cancelled
 	canceled map[string]bool
-	onPlace  func(n int) // called after the venue took the nth order
+	onPlace  func(n int)   // called after the venue took the nth order
+	hang     chan struct{} // when set, a cancel waits for its context or for hang to close
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -97,8 +98,16 @@ func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.
 	}
 	return exchangex.Order{ID: r.ClientOID, ClientOID: r.ClientOID, Status: "open"}, nil
 }
-func (f *fakeEx) CancelOrder(_ context.Context, _, _, cid string) error {
+func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 	f.note("cancel")
+	if f.hang != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-f.hang:
+			return errors.New("fake: the venue never answered")
+		}
+	}
 	if f.canceled == nil {
 		f.canceled = map[string]bool{}
 	}

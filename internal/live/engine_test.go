@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ type book struct {
 	mark      float64 // 0: the mark is the last price
 	free      float64 // free base asset on spot
 	n         int
+	cancelErr func(cid string) error // the venue refuses a cancel
 }
 
 func newBook(p float64) *book {
@@ -86,6 +88,11 @@ func (b *book) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.Or
 }
 func (b *book) CancelOrder(_ context.Context, _, _, cid string) error {
 	b.cancels++
+	if b.cancelErr != nil {
+		if err := b.cancelErr(cid); err != nil {
+			return err
+		}
+	}
 	if o, ok := b.orders[cid]; ok && o.Status == StatusOpen {
 		o.Status = StatusCanceled
 	}
@@ -575,6 +582,33 @@ func TestFailedCounterIsRetried(t *testing.T) {
 	}
 	if len(b.placed) != 1 || b.placed[0].Side != "sell" || b.placed[0].Price != 100 {
 		t.Fatalf("not retried: %+v", b.placed)
+	}
+}
+
+// One cancel the venue refuses does not stop the others: every order the
+// venue answers for is cancelled, and the error names the order left open.
+func TestCancelAllGoesOnAfterAFailedCancel(t *testing.T) {
+	b := newBook(100)
+	rt, save, _ := start(t, b, gridBot)
+	left := rt.Orders[1].ClientOID
+	b.cancelErr = func(cid string) error {
+		if cid == left {
+			return errors.New("fake: too many requests")
+		}
+		return nil
+	}
+	err := CancelAll(context.Background(), gridBot, b, rt, save)
+	if err == nil || !strings.Contains(err.Error(), left) || !strings.Contains(err.Error(), "too many requests") {
+		t.Fatalf("error %v, want one naming %s", err, left)
+	}
+	for _, o := range rt.Orders {
+		want := StatusCanceled
+		if o.ClientOID == left {
+			want = StatusOpen
+		}
+		if o.Status != want || b.orders[o.ClientOID].Status != want {
+			t.Errorf("%s: runtime %s, venue %s, want %s", o.ClientOID, o.Status, b.orders[o.ClientOID].Status, want)
+		}
 	}
 }
 
