@@ -364,7 +364,7 @@ func NetSize(rt *store.Runtime) float64 {
 // is nothing to sell back and how much it sold; "" for any other bot.
 func SoldNote(bot *store.Bot, rt *store.Runtime) string {
 	net := NetSize(rt)
-	if bot.Futures || net > -eps {
+	if bot.Futures || net > -Eps {
 		return ""
 	}
 	return fmt.Sprintf("nothing to sell back: on spot the bot sold %g %s more than it bought; cuwan does not buy it back", -net, bot.Symbol)

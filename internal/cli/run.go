@@ -475,7 +475,9 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 	if len(left) > 0 {
 		parts[len(parts)-1] += why
 	}
-	if net := live.NetSize(rt); flatten && math.Abs(net) >= live.Eps {
+	if note := live.SoldNote(bot, rt); flatten && note != "" {
+		parts = append(parts, note) // spot, sold more than it bought: nothing to close, cuwan never buys back
+	} else if net := live.NetSize(rt); flatten && math.Abs(net) >= live.Eps {
 		parts = append(parts, fmt.Sprintf("the bot's own position of %g is not closed: cuwan records a close order before it sends it, so close it on the exchange", net))
 	}
 	parts = append(parts,
