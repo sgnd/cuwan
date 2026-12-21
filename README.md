@@ -62,11 +62,19 @@ cuwan run start btc-grid                  # asks you, then runs in the foregroun
 ```
 
 A live bot keeps its grid full: each filled order gets one counter order.
-Stop the process and start it again, and `cuwan run start` resumes the same
-run by client order ID. When the price leaves the range, `--on-exit pause`
-(the default) waits, `stop` flattens and stops, and `trail` moves the range.
-`--take-profit` and `--stop-loss` flatten and stop. `cuwan run stop NAME
---flatten` cancels the grid and closes the bot's own position.
+When the price leaves the range, `--on-exit pause` (the default) waits,
+`stop` flattens and stops, and `trail` moves the range. `--take-profit` and
+`--stop-loss` flatten and stop.
+
+Ctrl-C or any other signal ends the loop: it cancels the bot's orders
+first, marks the bot halted and leaves the position open. Run `cuwan run
+stop NAME` before you start it again; `--flatten` also closes the bot's own
+position. `cuwan run stop` ends a running loop the same way, then marks the
+bot stopped. When the process dies without a signal (`kill -9`, a crash, a
+power loss), its orders stay on the exchange, and `cuwan run start` resumes
+the same run by client order ID. The table in
+[SECURITY.md](SECURITY.md#what-ends-a-live-loop) lists every way a loop
+ends and what each leaves on the exchange.
 
 ## Safety
 
@@ -86,8 +94,8 @@ run by client order ID. When the price leaves the range, `--on-exit pause`
   yes, also for `run stop`. To stop a bot from afar, first turn off or
   delete its API key on the exchange's own site or app, so it can place no
   new order, then cancel its orders there; a futures position stays open
-  until you close it there. Stop `cuwan` at the Mac later.
-  Stopping `cuwan` alone leaves its orders on the exchange.
+  until you close it there. Stop `cuwan` at the Mac later: with its key
+  turned off, it cannot cancel anything itself.
 - An exchange says where it trades: `--live` or `--testnet`. A futures
   exchange needs `--leverage`, a whole number from 1 to 20.
 - cuwan refuses a key that can withdraw or transfer funds.

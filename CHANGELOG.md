@@ -12,6 +12,11 @@ its highlights; the sections below them give the details. Versions follow
 - `run start`, `run stop`, `bot rm` and `secret rm` ask a person every
   time: in a window on macOS, at the terminal on Linux. Their `--yes` flag
   is removed.
+- Ctrl-C, a closed terminal, `run stop` or any other signal now cancels a
+  live bot's orders before its loop ends, and marks the bot halted; its
+  position stays open. Run `cuwan run stop NAME` (with `--flatten` to close
+  the position) before you start it again. A halted bot is not resumed by
+  `run start`. SECURITY.md lists every way a loop ends.
 
 ### Fixed
 

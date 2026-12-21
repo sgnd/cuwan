@@ -60,6 +60,13 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   terminal there is no yes, and an agent that drives a terminal can type
   it. The table in [SECURITY.md](../../SECURITY.md) says what each system
   stops.
+- Every end a live loop sees cancels the bot's orders first, so none waits
+  on the book unwatched (`runLoop` in `internal/cli/run.go`). A signal
+  halts the bot that way; `run stop` sends one to the process ID the loop
+  wrote into the bot's lock file (`internal/live/lock.go`). Only an end the
+  process cannot see (`kill -9`, a crash) leaves orders on the book. What
+  each end leaves on the exchange is in
+  [SECURITY.md](../../SECURITY.md#what-ends-a-live-loop).
 - Names in the question (bot, exchange, secret) are quoted, so a name
   cannot add lines of its own to the question.
 - A live run refuses a key that can withdraw or transfer, and refuses when
