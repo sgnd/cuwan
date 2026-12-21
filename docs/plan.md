@@ -32,7 +32,7 @@ them; a close that fails halts the bot and tells you.
 
 ## Works today
 
-On `main`. There is no release yet: build it from source (see the README).
+On `main`, and in v1.0.0 (see the README to install it).
 
 | Area | What you can do |
 |---|---|
@@ -53,7 +53,7 @@ In this order.
 
 | Step | What it adds |
 |---|---|
-| First release | A recorded testnet run on Binance, then the first tagged release, so `install.sh` works. Signed checksums that `install.sh` verifies, as komando does. |
+| First release | Done in v1.0.0: a run on the Binance spot testnet, then the first tagged release, so `install.sh` works. Signed checksums that `install.sh` verifies, as komando does. |
 | A stricter person check on Linux | An agent that drives a real terminal is told apart from a person on Linux too, as the window does on macOS, so a live start cannot be confirmed by an agent. |
 | One command structure | The same grammar as komando: `cuwan exchange PROVIDER VERB NAME` for the exchanges you connect, `cuwan NOUN VERB` for cuwan's own things, in one clean change with the skill, AGENTS.md and README. |
 | Try before you risk money | Paper trading on live public prices, a backtest of a grid on past candles, and a profit report per bot (realised, unrealised, fees). |

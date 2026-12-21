@@ -5,7 +5,62 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## Unreleased
+## v1.0.0 - 2026-12-22
+
+The first release of cuwan. v0.0.1 was never released: no tag was made,
+and its points that still hold are part of this release (under Added and
+Security). Changed and Fixed compare with the code as it stood at v0.0.1.
+
+### Highlights
+
+- Grid bots on Binance spot and USD-M futures, run from your own computer
+  on macOS and Linux (amd64 and arm64). Hyperliquid perpetuals run on its
+  testnet only.
+- Live runs and stops need a person's yes: in a window on macOS, at the
+  terminal on Linux. An AI agent gets `NEEDS_PERSON` and the command to
+  hand to you.
+- Keys stay in one sealed file on your computer. A key that can withdraw
+  is refused, leverage is capped at 20x, and a position is closed before it
+  nears liquidation.
+- Releases are signed, and `install.sh` installs only a release whose
+  signature and checksum match.
+- A 44-minute run on the Binance spot testnet placed a grid, filled one
+  order and placed its counter order, and the halt at its end cancelled
+  every order of the bot.
+
+### Added
+
+- `cuwan secret`, `exchange`, `bot`, `run`, `orders`, `positions`, `balance`
+  and `audit`: text for a person, JSON for an AI agent
+  (`CUWAN_AGENT=1`), and `cuwan guide` and `cuwan schema` for agents.
+- One sealed store file under `~/.cuwan`, bound to a generation that grows
+  on every save, with a chained audit log. Its 256-bit key is generated and
+  kept in the macOS keychain or the Linux Secret Service, never in a file.
+  Secrets are read from stdin and print as `[hidden]`.
+- `cuwan run start NAME` runs the live loop in the foreground: it confirms fills
+  with the venue, places one counter order per filled grid order, and saves
+  every order before it is sent so a timed-out send is found again by its
+  client order ID. `--dry-run` shows every order and sends nothing.
+- `cuwan run start` resumes a running live bot after a restart:
+  it keeps the run ID, finds every order again by its client order ID, and
+  places no second grid. A halted bot still needs `cuwan run stop`.
+- Range exits on `bot add` and `bot edit`: `--on-exit pause` (the default)
+  cancels the grid while the price is out of range and places it again when
+  the price is back; `--on-exit stop` flattens and stops; `--on-exit trail`
+  moves the range by whole grid steps to the price. `--take-profit PRICE`
+  and `--stop-loss PRICE` flatten and stop. The preventive close runs first
+  on every step, so no exit setting can skip it.
+- `cuwan guide install`: adds the skill to `~/.claude/skills` and
+  `~/.agents/skills` (`--project` for the current folder, `--dry-run` to
+  look first, a changed copy kept as `.bak`). An agent may run `--project`
+  and `--dry-run`; the home-wide install answers `NEEDS_PERSON`.
+- `cuwan run stop NAME [--flatten]`: cancels the bot's orders, and with
+  `--flatten` closes the bot's own position with reduce-only IOC orders.
+- Binance spot and USD-M: order status, symbol rules from `exchangeInfo`
+  (tick, step, minimum size and value), and IOC orders.
+- Hyperliquid perps: signed orders, cancels and leverage, order status, and
+  symbol rules (5 significant figures, $10 minimum).
+- `make testnet`: opt-in round trips on the Binance and Hyperliquid testnets.
 
 ### Changed
 
@@ -43,7 +98,6 @@ its highlights; the sections below them give the details. Versions follow
   marks it stopped and says how much the bot sold; it never buys back by
   itself. Every other stop that flattens such a bot (take-profit,
   stop-loss, a range exit) does the same and says so.
-
 - `run stop` reaches a bot while `run start` still places its grid or
   resumes it. A resume that fails, or an audit entry that cannot be
   written once orders are on the exchange, now halts the bot as a signal
@@ -69,6 +123,22 @@ its highlights; the sections below them give the details. Versions follow
 
 ### Security
 
+- Live runs refuse a key that can withdraw. Binance keys are checked with
+  `/sapi/v1/account/apiRestrictions`; a Hyperliquid key must be an API wallet
+  of the configured account. A failed check refuses the run.
+- Leverage is capped at 20x. The preventive close reads the mark price and
+  fires before the liquidation price (the venue's own, or a bound that
+  assumes the largest maintenance margin); see `docs/design/guard.md`. It
+  cannot be turned off. Spot bots stop and sell back 5% below the range.
+- A bot needs an explicit size (`--order-size` or `--quote-amount`).
+- One lock per bot: one loop runs a bot at a time, and `cuwan run stop`
+  ends that loop and takes its lock before it cancels what is left.
+- Live runs on Hyperliquid are refused unless the exchange is set to its
+  testnet.
+- Live client order IDs include a random ID per run.
+- Exchange errors never hold an API key, secret, private key or signed
+  query: drivers clean every HTTP error at the source.
+- `golang.org/x/crypto` is v0.61.0.
 - A security fix for AI agent runs.
 - Releases are signed. The release workflow signs `checksums.txt` with the
   project's Ed25519 key (`checksums.txt.sig`), from a GitHub environment
@@ -81,69 +151,14 @@ its highlights; the sections below them give the details. Versions follow
   it. It says so when neither `sha256sum` nor `shasum` is there, and says
   that there is no release yet when GitHub answers 404 for the newest one.
 
+### Not in this release
+
+- Paper trading, backtests and profit reports: planned, in the roadmap
+  (`docs/plan.md`).
+- Hyperliquid live trading, until its testnet run is recorded.
+- Windows builds, until cuwan has a Windows key store.
+
 ## v0.0.1 - 2026-11-22
 
-Highlights: live grid bots from one local command on macOS and Linux, with
-keys in one sealed file, live orders only after a person's yes, and a loop
-that refills the grid and closes a position on the mark price before
-liquidation. Binance runs live; Hyperliquid runs on its testnet.
-
-### Added
-
-- `cuwan secret`, `exchange`, `bot`, `run`, `orders`, `positions`, `balance`
-  and `audit`: text for a person, JSON for an AI agent
-  (`CUWAN_AGENT=1`), and `cuwan guide` and `cuwan schema` for agents.
-- One sealed store file under `~/.cuwan`, bound to a generation that grows
-  on every save, with a chained audit log. Its 256-bit key is generated and
-  kept in the macOS keychain or the Linux Secret Service, never in a file.
-  Secrets are read from stdin and print as `[hidden]`.
-- `cuwan run start NAME` runs the live loop in the foreground: it confirms fills
-  with the venue, places one counter order per filled grid order, and saves
-  every order before it is sent so a timed-out send is found again by its
-  client order ID.
-- `cuwan run start` resumes a running live bot after a restart:
-  it keeps the run ID, finds every order again by its client order ID, and
-  places no second grid. A halted bot still needs `cuwan run stop`.
-- Range exits on `bot add` and `bot edit`: `--on-exit pause` (the default)
-  cancels the grid while the price is out of range and places it again when
-  the price is back; `--on-exit stop` flattens and stops; `--on-exit trail`
-  moves the range by whole grid steps to the price. `--take-profit PRICE`
-  and `--stop-loss PRICE` flatten and stop. The preventive close runs first
-  on every step, so no exit setting can skip it.
-- `cuwan guide install`: adds the skill to `~/.claude/skills` and
-  `~/.agents/skills` (`--project` for the current folder, `--dry-run` to
-  look first, a changed copy kept as `.bak`). An agent may run `--project`
-  and `--dry-run`; the home-wide install answers `NEEDS_PERSON`.
-- `cuwan run stop NAME [--flatten]`: cancels the bot's orders, and with
-  `--flatten` closes the bot's own position with reduce-only IOC orders.
-- Binance spot and USD-M: order status, symbol rules from `exchangeInfo`
-  (tick, step, minimum size and value), and IOC orders.
-- Hyperliquid perps: signed orders, cancels and leverage, order status, and
-  symbol rules (5 significant figures, $10 minimum).
-- `make testnet`: opt-in round trips on the Binance and Hyperliquid testnets.
-
-### Security
-
-- Live runs refuse a key that can withdraw. Binance keys are checked with
-  `/sapi/v1/account/apiRestrictions`; a Hyperliquid key must be an API wallet
-  of the configured account. A failed check refuses the run.
-- Live runs need a person's `--yes`. Leverage is capped at 20x. The
-  preventive close reads the mark price and fires before the liquidation
-  price (the venue's own, or a bound that assumes the largest maintenance
-  margin); see `docs/design/guard.md`. It cannot be turned off. Spot bots
-  stop and sell back 5% below the range.
-- A bot needs an explicit size (`--order-size` or `--quote-amount`).
-- One lock per bot: `cuwan run stop` waits for the running loop to let go
-  before it cancels anything.
-- Live runs on a venue not marked `full` are refused unless the exchange is
-  set to its testnet.
-- Live client order IDs include a random ID per run.
-- Exchange errors never hold an API key, secret, private key or signed
-  query: drivers clean every HTTP error at the source.
-- `golang.org/x/crypto` is v0.59.0.
-
-### Removed
-
-- Paper mode, backtest, report and the catalog of venues without a driver:
-  the first release keeps what runs live.
-- Windows builds, until cuwan has a Windows key store.
+Never released: no tag was made. Its points that still hold are part of
+v1.0.0 above.
