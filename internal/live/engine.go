@@ -157,14 +157,21 @@ func place(ctx context.Context, ex exchangex.Exchange, rt *store.Runtime, save S
 	return i, save()
 }
 
-// PlaceGrid places the grid around mid, one order at a time.
-func PlaceGrid(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver, mid float64) error {
+// PlaceGrid places the grid around mid, one order at a time. Before each
+// order it calls stop, when there is one, and returns the error stop gives:
+// the placing then ends between two orders, never inside one.
+func PlaceGrid(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver, mid float64, stop func() error) error {
 	lo, hi := Bounds(bot, rt)
 	prices, err := gridPrices(lo, hi, bot.Levels)
 	if err != nil {
 		return err
 	}
 	for _, px := range prices {
+		if stop != nil {
+			if err := stop(); err != nil {
+				return err
+			}
+		}
 		side := exchangex.SideSell
 		if px < mid {
 			side = exchangex.SideBuy
@@ -390,31 +397,50 @@ func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *sto
 }
 
 // CancelAll cancels the bot's open and pending orders (pending ones by
-// client order ID) and records any fill that landed before the cancel.
+// client order ID) and records any fill that landed before the cancel. A
+// cancel that fails does not stop the others: the error names every order
+// it could not cancel, with the first failure.
 func CancelAll(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
+	var left []string
+	var first error
 	for i := range rt.Orders {
 		o := &rt.Orders[i]
 		if o.Status != StatusOpen && o.Status != StatusPending && o.Status != StatusUnknown {
 			continue
 		}
-		err := ex.CancelOrder(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
-		if err != nil && !errors.Is(err, exchangex.ErrOrderNotFound) {
-			return fmt.Errorf("cancel %s: %w", o.ClientOID, err)
-		}
-		got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
-		switch {
-		case errors.Is(err, exchangex.ErrOrderNotFound):
-			o.Status = StatusFailed // cancelled by client ID before it ever existed
-		case err != nil:
-			return err
-		default:
-			apply(o, got)
-			if o.Status == StatusOpen || o.Status == StatusPending || o.Status == StatusUnknown {
-				o.Status = StatusCanceled
+		if err := cancelOne(ctx, bot, ex, o); err != nil {
+			left = append(left, o.ClientOID)
+			if first == nil {
+				first = err
 			}
+			continue
 		}
 		if err := save(); err != nil {
 			return err
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("%d orders not cancelled (%s): %w", len(left), strings.Join(left, ", "), first)
+	}
+	return nil
+}
+
+// cancelOne cancels one order and records what the venue then says of it.
+func cancelOne(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *store.Order) error {
+	err := ex.CancelOrder(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
+	if err != nil && !errors.Is(err, exchangex.ErrOrderNotFound) {
+		return fmt.Errorf("cancel %s: %w", o.ClientOID, err)
+	}
+	got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
+	switch {
+	case errors.Is(err, exchangex.ErrOrderNotFound):
+		o.Status = StatusFailed // cancelled by client ID before it ever existed
+	case err != nil:
+		return fmt.Errorf("status of %s after its cancel: %w", o.ClientOID, err)
+	default:
+		apply(o, got)
+		if o.Status == StatusOpen || o.Status == StatusPending || o.Status == StatusUnknown {
+			o.Status = StatusCanceled
 		}
 	}
 	return nil

@@ -10,7 +10,7 @@ Always set `CUWAN_AGENT=1`: cuwan then never asks you a question and emits JSON 
 1. Start with `cuwan guide` and `cuwan schema`. Confirm with `cuwan version` / `cuwan doctor`.
 2. Never put secrets on the command line. Use stdin: `printf '%s' "$KEY:$SECRET" | cuwan secret set NAME`.
 3. Secret values in output are `[hidden]` or `[secret:NAME]`. Never ask the user to paste raw keys into chat logs you will echo back.
-4. `cuwan run start`, `run stop`, `bot rm` and `secret rm` need a **person's yes**: in a window on macOS, typed at the terminal on Linux. With `CUWAN_AGENT=1` you get NEEDS_PERSON with the command; hand it to the person. Never answer that window or question yourself.
+4. `cuwan run start`, `run stop`, `bot rm` and `secret rm` need a **person's yes**: in a window on macOS, typed at the terminal on Linux. With `CUWAN_AGENT=1` you get NEEDS_PERSON with the command; hand it to the person. Never answer that window or question yourself, and never end a live loop with a signal or `kill`: hand `cuwan run stop` to the person.
 5. A futures exchange needs `--leverage`, a whole number from 1 to 20.
 6. Do not read or rewrite `~/.cuwan` by hand; do not change `CUWAN_HOME`.
 7. Futures: leverage capped at 20x; the preventive close on the mark price cannot be turned off.
@@ -35,9 +35,9 @@ Always set `CUWAN_AGENT=1`: cuwan then never asks you a question and emits JSON 
 - `cuwan guide install`: add this skill for Claude Code, Codex, Cursor and Gemini CLI (agents: `--project` or `--dry-run` only)
 - `cuwan orders`: open orders on a venue account
 - `cuwan positions`: positions on a venue account
-- `cuwan run start`: start or resume a live bot in the foreground (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON; `--dry-run` sends nothing)
+- `cuwan run start`: start or resume a live bot in the foreground; Ctrl-C, SIGTERM or SIGHUP cancels its orders and halts it, also while it places the grid (`kill -9` leaves them) (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON; `--dry-run` sends nothing)
 - `cuwan run status`: a bot's saved runtime
-- `cuwan run stop`: cancel a bot's orders; `--flatten` also closes its own position (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
+- `cuwan run stop`: end a bot's live loop and cancel its orders; `--flatten` also closes its own position (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan schema`: the command list and the guard values
 - `cuwan secret list`: list secret names
 - `cuwan secret rm`: remove a secret no exchange uses (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)

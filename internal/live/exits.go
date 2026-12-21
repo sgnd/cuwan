@@ -79,7 +79,7 @@ func exits(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store
 		}
 		if rt.Meta["paused"] != "" {
 			delete(rt.Meta, "paused")
-			if err := PlaceGrid(ctx, bot, ex, rt, save, px); err != nil {
+			if err := PlaceGrid(ctx, bot, ex, rt, save, px, nil); err != nil {
 				return Result{}, true, err
 			}
 			return Result{}, true, save()
@@ -120,7 +120,7 @@ func trail(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store
 	}
 	shift := lo + n*step - bot.Lower
 	rt.Meta["trail_shift"] = strconv.FormatFloat(shift, 'g', -1, 64)
-	if err := PlaceGrid(ctx, bot, ex, rt, save, px); err != nil {
+	if err := PlaceGrid(ctx, bot, ex, rt, save, px, nil); err != nil {
 		return Result{}, true, err
 	}
 	return Result{}, true, save()
@@ -131,8 +131,8 @@ func trail(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store
 // pending sends. It never places a new grid. A halted runtime needs a
 // person (`cuwan run stop`).
 func Resume(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
-	if rt.Status != "running" && rt.Status != "unguarded" {
-		return fmt.Errorf("runtime of %s is %s; only a running or unguarded runtime can resume", bot.Name, rt.Status)
+	if rt.Status != "running" {
+		return fmt.Errorf("runtime of %s is %s; only a running runtime can resume", bot.Name, rt.Status)
 	}
 	_ = RunID(rt)
 	if err := Reconcile(ctx, bot, ex, rt, save); err != nil {

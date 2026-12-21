@@ -4,11 +4,14 @@ package live
 
 import (
 	"errors"
+	"io"
+	"math"
 	"net/url"
 	"os"
-	"syscall"
-
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 )
 
 // ErrLocked means another process holds the bot's live lock.
@@ -18,10 +21,14 @@ var ErrLocked = errors.New("live: another process is running this bot")
 // for that bot. The OS drops it when the process dies.
 type Lock struct{ f *os.File }
 
-// TryLock takes the bot's lock in dir without waiting.
+func lockPath(dir, bot string) string {
+	return filepath.Join(dir, "run-"+url.PathEscape(bot)+".lock")
+}
+
+// TryLock takes the bot's lock in dir without waiting. It empties the lock
+// file, so the process ID an earlier holder wrote there is gone.
 func TryLock(dir, bot string) (*Lock, error) {
-	p := filepath.Join(dir, "run-"+url.PathEscape(bot)+".lock")
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- the cuwan folder plus an escaped bot name
+	f, err := os.OpenFile(lockPath(dir, bot), os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- the cuwan folder plus an escaped bot name
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +40,12 @@ func TryLock(dir, bot string) (*Lock, error) {
 		}
 		return nil, err
 	}
-	return &Lock{f: f}, nil
+	l := &Lock{f: f}
+	if err := f.Truncate(0); err != nil {
+		l.Unlock()
+		return nil, err
+	}
+	return l, nil
 }
 
 // Unlock releases the lock.
@@ -46,20 +58,46 @@ func (l *Lock) Unlock() {
 	l.f = nil
 }
 
-func stopPath(dir, bot string) string {
-	return filepath.Join(dir, "run-"+url.PathEscape(bot)+".stop")
+// MarkLoop writes this process's ID into the bot's lock file. Only the
+// live loop, which holds the lock, calls it: the ID tells `run stop` which
+// process to signal.
+func MarkLoop(dir, bot string) error {
+	return os.WriteFile(lockPath(dir, bot), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 }
 
-// RequestStop asks the process holding the lock to stop the bot.
-func RequestStop(dir, bot string) error {
-	return os.WriteFile(stopPath(dir, bot), []byte("stop\n"), 0o600)
+// loopPID reports whether pid names one process other than init. 0 and
+// negative IDs reach a process group or every process, and the kernel
+// reads a process ID as 32 bits, so a larger number wraps to one of those.
+func loopPID(pid int64) bool { return pid > 1 && pid <= math.MaxInt32 }
+
+// LoopPID returns the process ID a live loop wrote into the bot's lock file.
+// It is false when there is none, or when the file holds anything other
+// than the ID of one process other than init.
+func LoopPID(dir, bot string) (int, bool) {
+	f, err := os.Open(lockPath(dir, bot)) // #nosec G304 -- the cuwan folder plus an escaped bot name
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, 32))
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 32)
+	if err != nil || !loopPID(pid) {
+		return 0, false
+	}
+	return int(pid), true
 }
 
-// StopRequested reports whether a stop was requested.
-func StopRequested(dir, bot string) bool {
-	_, err := os.Stat(stopPath(dir, bot))
-	return err == nil
-}
+// kill sends a signal. Tests replace it, so no test signals a real process.
+var kill = syscall.Kill
 
-// ClearStop removes a stop request.
-func ClearStop(dir, bot string) { _ = os.Remove(stopPath(dir, bot)) }
+// SignalLoop asks the live loop with this process ID to end, as Ctrl-C at
+// its terminal would: it cancels the bot's orders and lets go of the lock.
+func SignalLoop(pid int) error {
+	if !loopPID(int64(pid)) {
+		return errors.New("live: not a loop's process ID")
+	}
+	return kill(pid, syscall.SIGTERM)
+}

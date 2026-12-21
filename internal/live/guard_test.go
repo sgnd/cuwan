@@ -81,7 +81,7 @@ func TestNoSizeRefused(t *testing.T) {
 	bot := *gridBot
 	bot.OrderSize = 0
 	rt := &store.Runtime{Bot: bot.Name, Status: "running"}
-	err := PlaceGrid(context.Background(), &bot, b, rt, func() error { return nil }, 100)
+	err := PlaceGrid(context.Background(), &bot, b, rt, func() error { return nil }, 100, nil)
 	if !errors.Is(err, ErrNoSize) || len(b.placed) != 0 {
 		t.Fatalf("err %v placed %d", err, len(b.placed))
 	}
@@ -92,7 +92,7 @@ func TestQuoteAmountSizesOrders(t *testing.T) {
 	bot := *gridBot
 	bot.OrderSize, bot.QuoteAmount = 0, 950
 	rt := &store.Runtime{Bot: bot.Name, Status: "running"}
-	if err := PlaceGrid(context.Background(), &bot, b, rt, func() error { return nil }, 100); err != nil {
+	if err := PlaceGrid(context.Background(), &bot, b, rt, func() error { return nil }, 100, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range b.placed {

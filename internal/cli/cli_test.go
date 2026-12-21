@@ -34,6 +34,10 @@ type fakeEx struct {
 	held     float64
 	closes   int
 	leverage float64
+	book     bool // placed orders stay open on the book until cancelled
+	canceled map[string]bool
+	onPlace  func(n int)   // called after the venue took the nth order
+	hang     chan struct{} // when set, a cancel waits for its context or for hang to close
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -59,7 +63,20 @@ func (f *fakeEx) Positions(context.Context) ([]exchangex.Position, error) {
 	return []exchangex.Position{{Symbol: "BTCUSDT", Side: "long", Size: f.held, EntryPrice: 95}}, nil
 }
 func (f *fakeEx) OpenOrders(context.Context, string) ([]exchangex.Order, error) {
-	return nil, nil
+	if !f.book {
+		return nil, nil
+	}
+	var open []exchangex.Order
+	for cid := range f.orders {
+		if !f.filled(cid) && !f.canceled[cid] {
+			open = append(open, exchangex.Order{ID: cid, ClientOID: cid, Status: "open"})
+		}
+	}
+	return open, nil
+}
+func (f *fakeEx) filled(cid string) bool {
+	r := f.orders[cid]
+	return (f.fillBuys && r.Side == "buy") || (r.IOC && r.ReduceOnly)
 }
 func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.Order, error) {
 	f.note("place")
@@ -72,20 +89,37 @@ func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.
 		f.held -= r.Qty
 		return exchangex.Order{ID: r.ClientOID, ClientOID: r.ClientOID, Status: "filled", Filled: r.Qty}, nil
 	}
+	if f.onPlace != nil {
+		f.onPlace(len(f.orders))
+	}
 	if f.fillBuys && r.Side == "buy" {
 		f.held += r.Qty
 		return exchangex.Order{ID: r.ClientOID, ClientOID: r.ClientOID, Status: "filled", Filled: r.Qty}, nil
 	}
 	return exchangex.Order{ID: r.ClientOID, ClientOID: r.ClientOID, Status: "open"}, nil
 }
-func (f *fakeEx) CancelOrder(context.Context, string, string, string) error {
+func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 	f.note("cancel")
+	if f.hang != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-f.hang:
+			return errors.New("fake: the venue never answered")
+		}
+	}
+	if f.canceled == nil {
+		f.canceled = map[string]bool{}
+	}
+	f.canceled[cid] = true
 	return nil
 }
 func (f *fakeEx) OrderStatus(_ context.Context, _, id, cid string) (exchangex.Order, error) {
-	r := f.orders[cid]
-	if (f.fillBuys && r.Side == "buy") || (r.IOC && r.ReduceOnly) {
-		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled", Filled: r.Qty}, nil
+	if f.filled(cid) {
+		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled", Filled: f.orders[cid].Qty}, nil
+	}
+	if f.book && !f.canceled[cid] {
+		return exchangex.Order{ID: id, ClientOID: cid, Status: "open"}, nil
 	}
 	return exchangex.Order{ID: id, ClientOID: cid, Status: "canceled"}, nil
 }
@@ -107,11 +141,13 @@ func setup(t *testing.T, fx *fakeEx) string {
 	home := t.TempDir()
 	t.Setenv("CUWAN_HOME", home)
 	t.Setenv("CUWAN_AGENT", "1")
-	prevKey, prevOpen, prevLoop := masterKey, openDriver, startLoop
+	prevKey, prevOpen, prevLoop, prevSignals := masterKey, openDriver, startLoop, loopSignals
 	masterKey = func(bool) ([]byte, error) { return make([]byte, 32), nil }
 	openDriver = func(exchangex.Config) (exchangex.Exchange, error) { return fx, nil }
-	startLoop = func(*env, *store.Bot, exchangex.Exchange, *store.Runtime) int { return 0 }
-	t.Cleanup(func() { masterKey, openDriver, startLoop = prevKey, prevOpen, prevLoop })
+	startLoop = func(*env, *store.Bot, exchangex.Exchange, *store.Runtime, <-chan os.Signal) int { return 0 }
+	// No test catches the process's real signals; ownSignals hands a test its own.
+	loopSignals = func() (<-chan os.Signal, func()) { return make(chan os.Signal), func() {} }
+	t.Cleanup(func() { masterKey, openDriver, startLoop, loopSignals = prevKey, prevOpen, prevLoop, prevSignals })
 	e, err := newEnv()
 	if err != nil {
 		t.Fatal(err)
@@ -338,46 +374,50 @@ func TestRunStartLive(t *testing.T) {
 }
 
 func TestRunStartResumes(t *testing.T) {
-	for _, st := range []string{"running", "unguarded"} {
-		fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
-		setup(t, fx)
-		asPerson(t, "y")
-		e, _ := newEnv()
-		_ = e.st.Update(func(s *store.State) error {
-			s.Runtimes["g"] = store.Runtime{Bot: "g", Status: st, Meta: map[string]string{"run_id": "abc"},
-				Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
-			return nil
-		})
-		code, env := call(t, "run", "start", "g")
-		if code != 0 || data(env)["resumed"] != true {
-			t.Fatalf("%s: %d %+v", st, code, env)
-		}
-		for _, c := range fx.calls {
-			if c == "place" || c == "leverage" {
-				t.Fatalf("%s: resume touched the account: %v", st, fx.calls)
-			}
-		}
-		_ = e.st.View(func(s *store.State) error {
-			rt := s.Runtimes["g"]
-			if rt.Meta["run_id"] != "abc" || len(rt.Orders) != 1 || rt.Status != "running" {
-				t.Fatalf("%s: runtime %+v", st, rt)
-			}
-			return nil
-		})
-	}
-}
-
-func TestRunStartRefusesHalted(t *testing.T) {
 	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 	setup(t, fx)
 	asPerson(t, "y")
 	e, _ := newEnv()
 	_ = e.st.Update(func(s *store.State) error {
-		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "halted", Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "abc"},
+			Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
 		return nil
 	})
-	if code, env := call(t, "run", "start", "g"); code == 0 || !strings.Contains(env.Error, "run stop") || len(fx.calls) != 0 {
+	code, env := call(t, "run", "start", "g")
+	if code != 0 || data(env)["resumed"] != true {
 		t.Fatalf("%d %+v", code, env)
+	}
+	for _, c := range fx.calls {
+		if c == "place" || c == "leverage" {
+			t.Fatalf("resume touched the account: %v", fx.calls)
+		}
+	}
+	_ = e.st.View(func(s *store.State) error {
+		rt := s.Runtimes["g"]
+		if rt.Meta["run_id"] != "abc" || len(rt.Orders) != 1 || rt.Status != "running" {
+			t.Fatalf("runtime %+v", rt)
+		}
+		return nil
+	})
+}
+
+// Only a running runtime resumes. A halted one, and one in a status no
+// cuwan writes any more, waits for `run stop`.
+func TestRunStartRefusesHalted(t *testing.T) {
+	for _, st := range []string{"halted", "unguarded"} {
+		t.Run(st, func(t *testing.T) {
+			fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+			setup(t, fx)
+			asPerson(t, "y")
+			e, _ := newEnv()
+			_ = e.st.Update(func(s *store.State) error {
+				s.Runtimes["g"] = store.Runtime{Bot: "g", Status: st, Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
+				return nil
+			})
+			if code, env := call(t, "run", "start", "g"); code == 0 || !strings.Contains(env.Error, "cuwan run stop g") || len(fx.calls) != 0 {
+				t.Fatalf("%d %+v %v", code, env, fx.calls)
+			}
+		})
 	}
 }
 

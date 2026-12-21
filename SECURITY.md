@@ -59,3 +59,29 @@ time. No flag skips the question.
 
 An agent that sets `CUWAN_AGENT=1`, or whose output is not a terminal, gets
 NEEDS_PERSON with the command before any question is asked.
+
+## What ends a live loop
+
+`cuwan run start` runs the live loop in the foreground. These end it:
+
+| What ends it | Who can cause it | What is left on the exchange |
+|---|---|---|
+| The preventive close, or a range exit that stops (`--on-exit stop`, `--take-profit`, `--stop-loss`) | the bot | nothing of the bot's: its orders are cancelled and its position closed |
+| Six failed steps in a row (the exchange or the cuwan folder fails), or a close that fails | the bot | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted |
+| SIGINT (Ctrl-C), SIGHUP (a closed terminal) or SIGTERM (the system stopping the process), from the moment `run start` holds the bot's lock, also while it places the grid or resumes | a person, and any program that runs as you | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted |
+| `cuwan run stop` | a person who says yes | it sends SIGTERM to the loop, as above, then cancels what is left and marks the bot stopped; with `--flatten` it also closes the bot's own position |
+| SIGKILL (`kill -9`), a signal cuwan does not catch such as SIGQUIT (`Ctrl-\`), a crash, a computer that loses power | anything | its orders stay on the exchange and nothing watches them; `cuwan run start` resumes the run |
+
+- A cancel that fails does not stop the others. The halt reason and its
+  alert name every order that was not cancelled; check those on the
+  exchange.
+- A program that runs as you can send a signal, as it can end any of your
+  programs. Closing the position is not part of it: that is `cuwan run stop
+  --flatten`, which asks a person (the table under "The person's yes" says
+  what that question stops).
+- Once the loop has ended, nothing watches the position, so the preventive
+  close does not run. Close it with `cuwan run stop NAME --flatten`, or on
+  the exchange.
+- A halted bot does not start again until a person runs `cuwan run stop
+  NAME`. After `kill -9`, a crash or a power loss, `cuwan run start`
+  resumes the same run by client order ID, and `cuwan run stop` cancels.

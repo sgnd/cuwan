@@ -78,7 +78,7 @@ type Bot struct {
 // Runtime is a live bot's saved state, for restart and stop.
 type Runtime struct {
 	Bot       string            `json:"bot"`
-	Status    string            `json:"status"` // running | unguarded | halted | stopped
+	Status    string            `json:"status"` // running | halted | stopped
 	Orders    []Order           `json:"orders,omitempty"`
 	StartedAt time.Time         `json:"started_at"`
 	Meta      map[string]string `json:"meta,omitempty"`

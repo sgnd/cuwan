@@ -12,6 +12,17 @@ its highlights; the sections below them give the details. Versions follow
 - `run start`, `run stop`, `bot rm` and `secret rm` ask a person every
   time: in a window on macOS, at the terminal on Linux. Their `--yes` flag
   is removed.
+- Ctrl-C (SIGINT), a closed terminal (SIGHUP), SIGTERM and `run stop` now
+  cancel a live bot's orders, where the exchange answers within 30 seconds,
+  and mark the bot halted; its position stays open. This holds from the
+  moment `run start` holds the bot's lock, also while it places the grid or
+  resumes. Run `cuwan run stop NAME` (with `--flatten` to close the
+  position) before you start it again. A halted bot is not resumed by
+  `run start`. After `kill -9`, SIGQUIT or a crash the orders stay on the
+  exchange and `run start` resumes the run. SECURITY.md lists every way a
+  loop ends.
+- Cancelling a bot's orders goes on after one cancel fails; the error, and
+  a halt's alert, name every order that was not cancelled.
 
 ### Fixed
 
@@ -47,7 +58,7 @@ liquidation. Binance runs live; Hyperliquid runs on its testnet.
   with the venue, places one counter order per filled grid order, and saves
   every order before it is sent so a timed-out send is found again by its
   client order ID.
-- `cuwan run start` resumes a running or unguarded live bot after a restart:
+- `cuwan run start` resumes a running live bot after a restart:
   it keeps the run ID, finds every order again by its client order ID, and
   places no second grid. A halted bot still needs `cuwan run stop`.
 - Range exits on `bot add` and `bot edit`: `--on-exit pause` (the default)

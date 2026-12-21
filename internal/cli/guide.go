@@ -26,6 +26,8 @@ const guideText = `cuwan agent playbook
 7. cuwan run start NAME --dry-run is always allowed. A live start, run stop and rm need
    a person's yes: in a window on macOS, typed at the terminal on Linux. An agent gets
    NEEDS_PERSON with the command to show the person. Never answer that question yourself.
+   Never end a live loop with a signal or kill. SIGINT, SIGTERM or SIGHUP cancels the
+   bot's orders and halts it; the person then runs cuwan run stop. kill -9 leaves the orders.
    A futures exchange needs --leverage, a whole number from 1 to 20.
 8. cuwan guide install --project (or --dry-run) adds the skill for agents; the home-wide
    install is for a person.`

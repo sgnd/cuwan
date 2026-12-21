@@ -18,11 +18,11 @@ func TryLock(string, string) (*Lock, error) {
 // Unlock does nothing.
 func (l *Lock) Unlock() {}
 
-// RequestStop always fails here.
-func RequestStop(string, string) error { return errors.New("live: live runs need macOS or Linux") }
+// MarkLoop always fails here.
+func MarkLoop(string, string) error { return errors.New("live: live runs need macOS or Linux") }
 
-// StopRequested is always false here.
-func StopRequested(string, string) bool { return false }
+// LoopPID never finds a loop here.
+func LoopPID(string, string) (int, bool) { return 0, false }
 
-// ClearStop does nothing.
-func ClearStop(string, string) {}
+// SignalLoop always fails here.
+func SignalLoop(int) error { return errors.New("live: live runs need macOS or Linux") }
