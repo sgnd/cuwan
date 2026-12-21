@@ -39,6 +39,7 @@ type fakeEx struct {
 	onPlace  func(n int)   // called after the venue took the nth order
 	hang     chan struct{} // when set, a cancel waits for its context or for hang to close
 	badReads int           // this many order status reads fail first
+	refuse   string        // the venue refuses to cancel the order with this client order ID
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -108,6 +109,9 @@ func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 		case <-f.hang:
 			return errors.New("fake: the venue never answered")
 		}
+	}
+	if cid != "" && cid == f.refuse {
+		return errors.New("fake: the venue refused the cancel")
 	}
 	if f.canceled == nil {
 		f.canceled = map[string]bool{}

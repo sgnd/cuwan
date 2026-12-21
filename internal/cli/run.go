@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"strings"
@@ -368,29 +369,112 @@ func stop(e *env, name string, flatten bool) int {
 	if err != nil {
 		return out.Fail("run.stop", err, 1)
 	}
-	save := e.saver(&rt)
+	onBook := liveOrders(&rt)
+	var notSaved error // the first save that failed: the cuwan folder cannot be written
+	save := func() error {
+		err := e.saver(&rt)()
+		if err != nil && notSaved == nil {
+			notSaved = err
+		}
+		return err
+	}
 	if flatten {
-		if err := live.Flatten(ctx, &bot, drv, &rt, save); err != nil {
-			alert(name, "flatten failed: "+err.Error())
-			return out.Fail("run.stop", fmt.Errorf("flatten: %w (bot left as is; retry or close by hand)", err), 1)
-		}
-	} else {
-		if err := live.Reconcile(ctx, &bot, drv, &rt, save); err != nil {
-			return out.Fail("run.stop", err, 1)
-		}
-		if err := live.CancelAll(ctx, &bot, drv, &rt, save); err != nil {
-			return out.Fail("run.stop", fmt.Errorf("%w (bot left as is; retry)", err), 1)
-		}
+		err = live.Flatten(ctx, &bot, drv, &rt, save)
+	} else if err = live.Reconcile(ctx, &bot, drv, &rt, save); err == nil {
+		err = live.CancelAll(ctx, &bot, drv, &rt, save)
+	}
+	switch {
+	case notSaved != nil:
+		return stopNotSaved(ctx, &bot, drv, &rt, onBook, flatten, notSaved)
+	case err != nil && flatten:
+		alert(name, "flatten failed: "+err.Error())
+		return out.Fail("run.stop", fmt.Errorf("flatten: %w (bot left as is; retry or close by hand)", err), 1)
+	case err != nil:
+		return out.Fail("run.stop", fmt.Errorf("%w (bot left as is; retry)", err), 1)
 	}
 	rt.Status = "stopped"
 	if err := save(); err != nil {
-		return out.Fail("run.stop", err, 1)
+		return stopNotSaved(ctx, &bot, drv, &rt, onBook, flatten, err)
 	}
 	if err := e.audit("run.stop", map[string]any{"bot": name, "flatten": flatten}); err != nil {
 		return out.Fail("run.stop", err, 1)
 	}
 	out.Print(os.Stdout, "run.stop", map[string]any{"name": name, "flatten": flatten, "net": live.NetSize(&rt)}, "stopped "+name)
 	return 0
+}
+
+// liveOrders returns the client order IDs of the orders that may be on the
+// exchange: open, pending or unknown.
+func liveOrders(rt *store.Runtime) []string {
+	var ids []string
+	for _, o := range rt.Orders {
+		if o.Status == live.StatusOpen || o.Status == live.StatusPending || o.Status == live.StatusUnknown {
+			ids = append(ids, o.ClientOID)
+		}
+	}
+	return ids
+}
+
+// stopNotSaved ends a stop when the cuwan folder cannot be written. It still
+// cancels every order of the bot, records nothing, and says which of the
+// orders that were on the exchange (onBook) it cancelled and which it did
+// not. With --flatten it does not close the position: a close order is
+// recorded before it is sent, and here it cannot be.
+func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, onBook []string, flatten bool, saveErr error) int {
+	// Nothing can be recorded, so the cancels are not saved one by one; the
+	// message below says what they did. CancelAll's error then only names
+	// the orders it could not cancel, with the venue's first refusal.
+	why := ""
+	if err := live.CancelAll(ctx, bot, drv, rt, func() error { return nil }); err != nil {
+		if first := errors.Unwrap(err); first != nil {
+			err = first
+		}
+		why = " (" + err.Error() + ")"
+	}
+	status := map[string]string{}
+	for _, o := range rt.Orders {
+		status[o.ClientOID] = o.Status
+	}
+	var cancelled, never, filled, left []string
+	for _, id := range onBook {
+		switch status[id] {
+		case live.StatusCanceled:
+			cancelled = append(cancelled, id)
+		case live.StatusFailed:
+			never = append(never, id)
+		case live.StatusFilled:
+			filled = append(filled, id)
+		default:
+			left = append(left, id)
+		}
+	}
+	var parts []string
+	for _, p := range []struct {
+		label string
+		ids   []string
+	}{
+		{"cancelled on the exchange", cancelled},
+		{"never on the exchange", never},
+		{"filled before its cancel", filled},
+		{"not cancelled", left},
+	} {
+		if len(p.ids) > 0 {
+			parts = append(parts, p.label+": "+strings.Join(p.ids, ", "))
+		}
+	}
+	if len(left) > 0 {
+		parts[len(parts)-1] += why
+	}
+	// Below 1e-12 the engine counts a position as flat.
+	if net := live.NetSize(rt); flatten && math.Abs(net) >= 1e-12 {
+		parts = append(parts, fmt.Sprintf("the bot's own position of %g is not closed: cuwan records a close order before it sends it, so close it on the exchange", net))
+	}
+	parts = append(parts,
+		"the cuwan folder could not record this stop ("+saveErr.Error()+"), so `cuwan run status` may still show the bot running",
+		"check the bot's open orders and position on the exchange")
+	msg := strings.Join(parts, "; ")
+	alert(bot.Name, msg)
+	return out.Fail("run.stop", fmt.Errorf("bot %s: %s", bot.Name, msg), 1)
 }
 
 // takeOver gets the bot's lock. When a live loop holds it, takeOver signals
