@@ -72,8 +72,15 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   every cancel also when the cuwan folder cannot be written: `CancelAll`
   (`internal/live/engine.go`) goes on after a save that fails, and on
   Hyperliquid a cancel goes out with a nonce that could not be saved, which
-  the venue refuses only when it has seen that nonce before. The alert then
-  says that the halt was not stored. Two bot names that differ only in
+  the venue refuses only when it has seen that nonce before. A later nonce
+  of the same process is always above it, also when the count is saved
+  again (`nonce` in `internal/exchangex/hyperliquid/hyperliquid.go`). The
+  alert then says that the halt was not stored. `run stop` does the same
+  (`stopNotSaved` in `internal/cli/run.go`): after a save that fails it
+  still cancels every order of the bot, a pending one too, and names the
+  orders it cancelled and those it did not. With `--flatten` it does not
+  close the position, because `place` saves a close order before it sends
+  it. Two bot names that differ only in
   case would share one lock file on a disk that ignores case, the default
   on macOS: `bot add` refuses such a name, and `run start` refuses either
   bot of a pair an earlier cuwan stored. Only an end the process does not

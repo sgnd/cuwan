@@ -95,11 +95,13 @@ from `Ctrl-\`, a crash, a power loss), its orders stay on the exchange,
 and `cuwan run start` resumes the same run by client order ID. A resume
 that fails, or an audit entry that cannot be written once orders are on
 the exchange, halts the bot as a signal does. When the cuwan folder cannot
-be written, a halt still sends every cancel, but cannot record the cancels
-or the halt: the alert says so, `cuwan run status` may still show the bot
-running, and you check its orders and position on the exchange. The table
-in [SECURITY.md](SECURITY.md#what-ends-a-live-loop) lists every way a loop
-ends and what each leaves on the exchange.
+be written, a halt or `cuwan run stop` still sends every cancel, but cannot
+record the cancels, the halt or the stop: cuwan names the orders it
+cancelled and those it did not, `cuwan run status` may still show the bot
+running, and you check its orders and position on the exchange. `--flatten`
+then leaves the position open, because cuwan records a close order before
+it sends it. The table in [SECURITY.md](SECURITY.md#what-ends-a-live-loop)
+lists every way a loop ends and what each leaves on the exchange.
 
 ## Safety
 
