@@ -374,46 +374,50 @@ func TestRunStartLive(t *testing.T) {
 }
 
 func TestRunStartResumes(t *testing.T) {
-	for _, st := range []string{"running", "unguarded"} {
-		fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
-		setup(t, fx)
-		asPerson(t, "y")
-		e, _ := newEnv()
-		_ = e.st.Update(func(s *store.State) error {
-			s.Runtimes["g"] = store.Runtime{Bot: "g", Status: st, Meta: map[string]string{"run_id": "abc"},
-				Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
-			return nil
-		})
-		code, env := call(t, "run", "start", "g")
-		if code != 0 || data(env)["resumed"] != true {
-			t.Fatalf("%s: %d %+v", st, code, env)
-		}
-		for _, c := range fx.calls {
-			if c == "place" || c == "leverage" {
-				t.Fatalf("%s: resume touched the account: %v", st, fx.calls)
-			}
-		}
-		_ = e.st.View(func(s *store.State) error {
-			rt := s.Runtimes["g"]
-			if rt.Meta["run_id"] != "abc" || len(rt.Orders) != 1 || rt.Status != "running" {
-				t.Fatalf("%s: runtime %+v", st, rt)
-			}
-			return nil
-		})
-	}
-}
-
-func TestRunStartRefusesHalted(t *testing.T) {
 	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 	setup(t, fx)
 	asPerson(t, "y")
 	e, _ := newEnv()
 	_ = e.st.Update(func(s *store.State) error {
-		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "halted", Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "abc"},
+			Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
 		return nil
 	})
-	if code, env := call(t, "run", "start", "g"); code == 0 || !strings.Contains(env.Error, "run stop") || len(fx.calls) != 0 {
+	code, env := call(t, "run", "start", "g")
+	if code != 0 || data(env)["resumed"] != true {
 		t.Fatalf("%d %+v", code, env)
+	}
+	for _, c := range fx.calls {
+		if c == "place" || c == "leverage" {
+			t.Fatalf("resume touched the account: %v", fx.calls)
+		}
+	}
+	_ = e.st.View(func(s *store.State) error {
+		rt := s.Runtimes["g"]
+		if rt.Meta["run_id"] != "abc" || len(rt.Orders) != 1 || rt.Status != "running" {
+			t.Fatalf("runtime %+v", rt)
+		}
+		return nil
+	})
+}
+
+// Only a running runtime resumes. A halted one, and one in a status no
+// cuwan writes any more, waits for `run stop`.
+func TestRunStartRefusesHalted(t *testing.T) {
+	for _, st := range []string{"halted", "unguarded"} {
+		t.Run(st, func(t *testing.T) {
+			fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+			setup(t, fx)
+			asPerson(t, "y")
+			e, _ := newEnv()
+			_ = e.st.Update(func(s *store.State) error {
+				s.Runtimes["g"] = store.Runtime{Bot: "g", Status: st, Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
+				return nil
+			})
+			if code, env := call(t, "run", "start", "g"); code == 0 || !strings.Contains(env.Error, "cuwan run stop g") || len(fx.calls) != 0 {
+				t.Fatalf("%d %+v %v", code, env, fx.calls)
+			}
+		})
 	}
 }
 

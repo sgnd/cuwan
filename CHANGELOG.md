@@ -52,7 +52,7 @@ liquidation. Binance runs live; Hyperliquid runs on its testnet.
   with the venue, places one counter order per filled grid order, and saves
   every order before it is sent so a timed-out send is found again by its
   client order ID.
-- `cuwan run start` resumes a running or unguarded live bot after a restart:
+- `cuwan run start` resumes a running live bot after a restart:
   it keeps the run ID, finds every order again by its client order ID, and
   places no second grid. A halted bot still needs `cuwan run stop`.
 - Range exits on `bot add` and `bot edit`: `--on-exit pause` (the default)
