@@ -46,6 +46,12 @@ func Open(cfg exchangex.Config) (exchangex.Exchange, error) {
 	}, nil
 }
 
+// nonceAhead is how far past the venue's time a nonce may be: Hyperliquid
+// takes nonces within (T - 2 days, T + 1 day) of the block time T, see
+// "Nonces and API wallets" in its API documentation. The store keeps the
+// same limit (maxNonceAhead).
+const nonceAhead = 24 * 3600 * 1000 // ms
+
 // Driver talks to Hyperliquid.
 type Driver struct {
 	cfg     exchangex.Config
@@ -58,7 +64,7 @@ type Driver struct {
 	sg     *signer
 
 	nonceMu sync.Mutex // held while a nonce is taken, so each one is above sent
-	sent    uint64     // the highest nonce this driver sent
+	sent    uint64     // the last nonce this driver sent
 }
 
 // wallet returns the signer for the secret key.
@@ -119,6 +125,10 @@ func (d *Driver) asset(ctx context.Context, coin string) (int, error) {
 // unsaved nonce can still repeat one that another process on the same
 // folder takes; the venue refuses a nonce it has seen, and the caller
 // reports that request as failed.
+//
+// That floor holds only up to the clock plus nonceAhead. A nonce past it
+// was taken with a clock that was wrong and the venue refused it, so once
+// the clock is right the nonces follow the clock again.
 func (d *Driver) nonce(sg *signer, cancel bool) (uint64, error) {
 	net := "mainnet"
 	if d.cfg.Testnet {
@@ -128,18 +138,22 @@ func (d *Driver) nonce(sg *signer, cancel bool) (uint64, error) {
 	d.nonceMu.Lock()
 	defer d.nonceMu.Unlock()
 	now := uint64(time.Now().UnixMilli())
+	floor := now
+	if d.sent+1 <= now+nonceAhead {
+		floor = max(now, d.sent+1)
+	}
 	n, err := d.cfg.Nonce(key, now)
-	if err == nil && n <= d.sent {
-		n, err = d.cfg.Nonce(key, d.sent+1)
+	if err == nil && n < floor {
+		n, err = d.cfg.Nonce(key, floor)
 	}
 	switch {
 	case err == nil:
 	case cancel:
-		n = max(now, d.sent+1)
+		n = floor
 	default:
 		return 0, fmt.Errorf("hyperliquid: save nonce: %w", err)
 	}
-	d.sent = max(d.sent, n)
+	d.sent = n
 	return n, nil
 }
 
