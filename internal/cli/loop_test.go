@@ -312,3 +312,35 @@ func TestSignalWhileResumingHalts(t *testing.T) {
 		t.Errorf("placed %d, cancelled %d, want 0 and 1: %v", p, c, fx.calls)
 	}
 }
+
+// A lock held with no process ID in it (a loop still starting, or another
+// `run stop`): `run stop` signals nothing, cancels nothing and says to try
+// again in a moment.
+func TestRunStopOnALockWithoutALoopSaysTryAgain(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	home := setup(t, fx)
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	lock, err := live.TryLock(home, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	prev, prevWait := signalLoop, stopWait
+	signalLoop = func(int) error { t.Error("signalled with no process ID in the lock"); return nil }
+	stopWait = 200 * time.Millisecond
+	t.Cleanup(func() { signalLoop, stopWait = prev, prevWait })
+	fx.calls = nil
+	code, env := call(t, "run", "stop", "g")
+	if code == 0 || !strings.Contains(env.Error, "may still be starting") || !strings.Contains(env.Error, "try again in a moment") {
+		t.Fatalf("%d %+v", code, env)
+	}
+	if len(fx.calls) != 0 {
+		t.Errorf("touched the account: %v", fx.calls)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q", rt.Status)
+	}
+}

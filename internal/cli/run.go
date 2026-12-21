@@ -395,5 +395,5 @@ func takeOver(dir, bot string) (*live.Lock, error) {
 	if signalled {
 		return nil, fmt.Errorf("the running loop did not let go within %s; run `cuwan run status %s` to see what it cancelled", stopWait, bot)
 	}
-	return nil, fmt.Errorf("the bot's lock stayed taken for %s and no live loop holds it; nothing was cancelled", stopWait)
+	return nil, fmt.Errorf("the bot's lock stayed taken for %s with no loop's process ID in it: a loop may still be starting, or another `cuwan run stop` runs; nothing was cancelled, try again in a moment", stopWait)
 }
