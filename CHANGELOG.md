@@ -17,8 +17,10 @@ Security). Changed and Fixed compare with the code as it stood at v0.0.1.
   on macOS and Linux (amd64 and arm64). Hyperliquid perpetuals run on its
   testnet only.
 - Live runs and stops need a person's yes: in a window on macOS, at the
-  terminal on Linux. An AI agent gets `NEEDS_PERSON` and the command to
-  hand to you.
+  terminal on Linux. A command run with `CUWAN_AGENT=1` or without a
+  terminal gets `NEEDS_PERSON` and the command to hand to you. On Linux an
+  agent that drives a terminal can still answer the question, so set
+  `CUWAN_AGENT=1` for it.
 - Keys stay in one sealed file on your computer. A key that can withdraw
   is refused, leverage is capped at 20x, and a position is closed before it
   nears liquidation.
@@ -27,6 +29,8 @@ Security). Changed and Fixed compare with the code as it stood at v0.0.1.
 - A 44-minute run on the Binance spot testnet placed a grid, filled one
   order and placed its counter order, and the halt at its end cancelled
   every order of the bot.
+- cuwan is a tool and gives no trading advice. A grid bot can lose money;
+  the guards limit some losses and do not prevent them.
 
 ### Added
 

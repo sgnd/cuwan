@@ -34,7 +34,12 @@ about 5,300 lines of Go, small enough to read in an afternoon.
 ## Status
 
 cuwan is stable from v1.0.0: its commands, flags, JSON output and store
-format change only in a new major version.
+format change only in a new major version. The one command structure in
+`docs/plan.md` is such a change and ships as v2.0.0.
+
+cuwan is a tool. It gives no trading advice and never holds your funds. A
+grid bot can lose money. The guards limit some losses and do not prevent
+them; a close that fails halts the bot and tells you.
 
 | Part | State |
 |---|---|

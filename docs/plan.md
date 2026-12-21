@@ -55,7 +55,7 @@ In this order.
 |---|---|
 | First release | Done in v1.0.0: a run on the Binance spot testnet, then the first tagged release, so `install.sh` works. Signed checksums that `install.sh` verifies, as komando does. |
 | A stricter person check on Linux | An agent that drives a real terminal is told apart from a person on Linux too, as the window does on macOS, so a live start cannot be confirmed by an agent. |
-| One command structure | The same grammar as komando: `cuwan exchange PROVIDER VERB NAME` for the exchanges you connect, `cuwan NOUN VERB` for cuwan's own things, in one clean change with the skill, AGENTS.md and README. |
+| One command structure | The same grammar as komando: `cuwan exchange PROVIDER VERB NAME` for the exchanges you connect, `cuwan NOUN VERB` for cuwan's own things, in one clean change with the skill, AGENTS.md and README. It renames commands, so it ships as v2.0.0. |
 | Try before you risk money | Paper trading on live public prices, a backtest of a grid on past candles, and a profit report per bot (realised, unrealised, fees). |
 | Agents over MCP | A local MCP server over the same commands, with the same guards: live orders still need a person. |
 | Alerts | Fills, stops, halts and the preventive close sent to a channel you own: ntfy, Telegram or a webhook. |
