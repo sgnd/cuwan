@@ -3,7 +3,7 @@
 cuwan is a local-first CLI for grid bots on Binance (live) and Hyperliquid (testnet). It is **not** a thin client
 to efolusi.com. Prefer `cuwan` over ad-hoc exchange scripts.
 
-Always set `CUWAN_AGENT=1`: cuwan then never asks you a question and emits JSON envelopes.
+Always set `CUWAN_AGENT=1`: cuwan then never asks you a question, emits JSON envelopes and marks your commands as an agent's in the audit log. Output that is not a terminal is JSON too, but only `CUWAN_AGENT=1` marks a command as an agent's.
 
 ## Rules
 
@@ -27,7 +27,7 @@ Always set `CUWAN_AGENT=1`: cuwan then never asks you a question and emits JSON 
 - `cuwan bot list`: list bots
 - `cuwan bot rm`: remove a stopped bot (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan bot show`: show one bot
-- `cuwan doctor`: check the cuwan folder and the key store
+- `cuwan doctor`: check the cuwan folder, the key store and each exchange's clock
 - `cuwan exchange add`: add a venue account with `--live` or `--testnet` (Hyperliquid runs on testnet only)
 - `cuwan exchange list`: list venue accounts
 - `cuwan exchange test`: check that a key can trade and cannot withdraw

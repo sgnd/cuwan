@@ -21,7 +21,8 @@ drive it:
   the terminal on Linux. cuwan refuses a key that can
   withdraw, caps leverage at 20x, and closes a position before it nears
   liquidation. The close cannot be turned off.
-- **Readable text for you, JSON for an agent** (`CUWAN_AGENT=1`).
+- **Readable text for you, JSON for an agent** (`CUWAN_AGENT=1`, or
+  output that is not a terminal).
 - **One file to install**, no cloud runtime. cuwan is not a thin client
   to [efolusi.com](https://efolusi.com).
 
@@ -67,7 +68,7 @@ never runs `sudo`. Set `CUWAN_INSTALL_DIR` for another folder and
 ## First commands
 
 ```bash
-cuwan doctor                              # make ~/.cuwan and check the key store
+cuwan doctor                              # make ~/.cuwan, check the key store, each exchange's clock
 printf '%s' "$API_KEY:$API_SECRET" | cuwan secret set binance-main
 cuwan exchange add binance --venue binance --market usdm --secret binance-main --live
 cuwan exchange test binance               # the key must not be able to withdraw
@@ -75,7 +76,14 @@ cuwan bot add btc-grid --exchange binance --symbol BTCUSDT \
   --lower 90000 --upper 110000 --levels 10 --order-size 0.001 --leverage 3
 cuwan run start btc-grid --dry-run        # every order, nothing sent
 cuwan run start btc-grid                  # asks you, then runs in the foreground
+cuwan orders binance --symbol BTCUSDT     # the open orders, or "no open orders on BTCUSDT"
 ```
+
+On Binance, cuwan signs each request with the venue's time, read when it
+starts. A request the venue refuses because its time is off (code -1021) is
+sent once more after cuwan reads the venue's time again; nothing else is
+sent twice. `cuwan doctor` shows how far each exchange's clock is from this
+computer's.
 
 A live bot keeps its grid full: each filled order gets one counter order.
 When the price leaves the range, `--on-exit pause` (the default) waits,
@@ -87,7 +95,10 @@ also while `cuwan run start` still places the grid or resumes: cuwan
 cancels the bot's orders first, where the exchange answers within 30
 seconds, marks the bot halted and leaves the position open. The alert names
 any order it could not cancel. Run `cuwan run stop NAME` before you start
-it again; `--flatten` also closes the bot's own position. `cuwan run stop`
+it again; `--flatten` also closes the bot's own position. A spot bot that
+sold more than it bought has nothing to sell back: `--flatten` cancels its
+orders, marks it stopped and says how much it sold, and never buys back by
+itself. `cuwan run stop`
 ends a running loop with SIGTERM, also while `cuwan run start` still places
 the grid or resumes, then cancels what is left and marks the bot stopped.
 When the process dies without SIGINT, SIGHUP or SIGTERM (`kill -9`, SIGQUIT
@@ -147,7 +158,9 @@ The formula and every case are in [docs/design/guard.md](docs/design/guard.md).
 
 ## Agents
 
-Set `CUWAN_AGENT=1`. Start with `cuwan guide` and `cuwan schema`.
+Set `CUWAN_AGENT=1`. Start with `cuwan guide` and `cuwan schema`. The
+audit log marks a command as an agent's only by `CUWAN_AGENT`; output that
+is not a terminal is JSON too, but is not marked.
 `cuwan guide install` adds the skill for Claude Code, Codex, Cursor and
 Gemini CLI. Secrets print
 as `[hidden]` / `[secret:NAME]`. See [AGENTS.md](AGENTS.md) and
