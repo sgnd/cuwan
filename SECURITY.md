@@ -22,6 +22,8 @@ changed.
 - Tampering with `~/.cuwan/store.sealed` that goes unnoticed.
 - Changing `CUWAN_HOME` for an agent without a person's yes.
 - Live trading with a withdrawal-capable API key when the venue can detect it.
+- `install.sh` installing a file that the release's signed `checksums.txt`
+  does not name, or a release not signed with the project's key.
 
 ## Least-privilege keys
 
@@ -85,3 +87,42 @@ NEEDS_PERSON with the command before any question is asked.
 - A halted bot does not start again until a person runs `cuwan run stop
   NAME`. After `kill -9`, a crash or a power loss, `cuwan run start`
   resumes the same run by client order ID, and `cuwan run stop` cancels.
+
+## Check a release
+
+Releases are signed, from the first release on. The
+[release workflow](.github/workflows/release.yml) signs `checksums.txt`
+with the project's Ed25519 key and publishes the signature as
+`checksums.txt.sig`. `checksums.txt` lists every archive and `install.sh`,
+and its first line names the version. The workflow also stores build
+provenance for every archive.
+
+[`install.sh`](install.sh) refuses a release whose signature does not match
+the public key on its `KEYS="..."` line, or whose `checksums.txt` names
+another version than the one asked for, and then checks the archive
+against `checksums.txt`. While that line holds no key, it installs nothing.
+
+To check a download by hand (OpenSSL 3; the `openssl` of macOS is
+LibreSSL, which cannot check Ed25519, so use Homebrew's), download
+`checksums.txt`, `checksums.txt.sig` and your archive from the release
+page, and `install.sh` from this repository, then:
+
+```bash
+# 1. the signature, with the first key on the KEYS line of install.sh
+KEY=$(sed -n 's/^KEYS="\([^ "]*\).*"$/\1/p' install.sh)
+printf '%s\n' '-----BEGIN PUBLIC KEY-----' "MCowBQYDK2VwAyEA$KEY" '-----END PUBLIC KEY-----' >cuwan-release.pem
+head -n 1 checksums.txt.sig | openssl base64 -d -A >checksums.txt.sig.bin
+openssl pkeyutl -verify -pubin -inkey cuwan-release.pem -rawin -in checksums.txt -sigfile checksums.txt.sig.bin
+# 2. the version: the first line reads "cuwan-release vX.Y.Z YYYY-MM-DD"
+head -n 1 checksums.txt
+# 3. the archive (on macOS: shasum -a 256 -c -)
+grep ' cuwan_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -
+# 4. the build provenance: built by this repository's release workflow
+gh attestation verify cuwan_linux_amd64.tar.gz --repo sgnd/cuwan
+```
+
+Step 1 prints `Signature Verified Successfully`. Take `install.sh` from
+this repository, not from a copy someone sent you: the key on its `KEYS`
+line is what the signature is checked against. While the key is changed,
+`checksums.txt.sig` holds two lines and `KEYS` two keys; one pair must
+verify.

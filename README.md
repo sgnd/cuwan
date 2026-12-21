@@ -32,14 +32,28 @@ about 4,600 lines of Go, small enough to read in an afternoon.
 
 ## Install
 
-There is no packaged release yet, so `install.sh` has nothing to download.
-Build it from source:
+There is no release yet. Until the first one, build cuwan from source:
 
 ```bash
 git clone https://github.com/sgnd/cuwan.git
 cd cuwan && make build
 ./bin/cuwan version
 ```
+
+From the first release on, one line installs it on macOS and Linux (amd64
+and arm64):
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | sh
+```
+
+[`install.sh`](install.sh) checks the release's signature and the
+archive's checksum before it installs anything, and refuses on any
+mismatch; it needs OpenSSL 3 or perl for that. It installs to
+`/usr/local/bin` when you can write there, otherwise to `~/.local/bin`, and
+never runs `sudo`. Set `CUWAN_INSTALL_DIR` for another folder and
+`CUWAN_VERSION=v0.1.0` for one version. To check a download by hand, see
+[SECURITY.md](SECURITY.md#check-a-release).
 
 ## Venues
 
