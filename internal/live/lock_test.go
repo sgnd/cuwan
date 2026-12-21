@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -41,7 +42,8 @@ func TestLockFileNamesOnlyTheLoop(t *testing.T) {
 }
 
 // Only the ID of one process other than init counts: 0 and negative IDs
-// reach a process group or every process.
+// reach a process group or every process, and the kernel reads a process
+// ID as 32 bits, so a larger number would wrap to one of those.
 func TestLoopPIDReadsOneProcessOnly(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct {
@@ -59,6 +61,13 @@ func TestLoopPIDReadsOneProcessOnly(t *testing.T) {
 		{"abc", 0, false},
 		{"12 34", 0, false},
 		{"4242\nextra", 0, false},
+		{"4242abc", 0, false},
+		{"   ", 0, false},
+		{"2147483647", 2147483647, true},
+		{"2147483648", 0, false},
+		{"4294967295", 0, false},
+		{"4294967296", 0, false},
+		{"4294967297", 0, false},
 		{strings.Repeat("9", 40), 0, false},
 	} {
 		if err := os.WriteFile(lockPath(dir, "g"), []byte(c.body), 0o600); err != nil {
@@ -70,5 +79,29 @@ func TestLoopPIDReadsOneProcessOnly(t *testing.T) {
 	}
 	if _, ok := LoopPID(t.TempDir(), "g"); ok {
 		t.Error("an ID without a lock file")
+	}
+}
+
+// SignalLoop signals one process only: an ID above 1 that fits 32 bits.
+// The kill is replaced, so this test signals nothing.
+func TestSignalLoopSignalsOneProcessOnly(t *testing.T) {
+	type sent struct {
+		pid int
+		sig syscall.Signal
+	}
+	var got []sent
+	prev := kill
+	kill = func(pid int, sig syscall.Signal) error { got = append(got, sent{pid, sig}); return nil }
+	t.Cleanup(func() { kill = prev })
+	for _, pid := range []int64{0, 1, -1, -4242, 1 << 31, 1<<32 - 1, 1 << 32, 1<<32 + 1} {
+		if err := SignalLoop(int(pid)); err == nil {
+			t.Errorf("%d: accepted", pid)
+		}
+	}
+	if len(got) != 0 {
+		t.Fatalf("signalled %v", got)
+	}
+	if err := SignalLoop(4242); err != nil || len(got) != 1 || got[0] != (sent{4242, syscall.SIGTERM}) {
+		t.Fatalf("%v %v", err, got)
 	}
 }

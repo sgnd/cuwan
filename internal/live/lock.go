@@ -5,6 +5,7 @@ package live
 import (
 	"errors"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -64,10 +65,14 @@ func MarkLoop(dir, bot string) error {
 	return os.WriteFile(lockPath(dir, bot), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 }
 
+// loopPID reports whether pid names one process other than init. 0 and
+// negative IDs reach a process group or every process, and the kernel
+// reads a process ID as 32 bits, so a larger number wraps to one of those.
+func loopPID(pid int64) bool { return pid > 1 && pid <= math.MaxInt32 }
+
 // LoopPID returns the process ID a live loop wrote into the bot's lock file.
 // It is false when there is none, or when the file holds anything other
-// than the ID of one process other than init: 0 and negative IDs would
-// reach a process group or every process.
+// than the ID of one process other than init.
 func LoopPID(dir, bot string) (int, bool) {
 	f, err := os.Open(lockPath(dir, bot)) // #nosec G304 -- the cuwan folder plus an escaped bot name
 	if err != nil {
@@ -78,18 +83,21 @@ func LoopPID(dir, bot string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
+	pid, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 32)
+	if err != nil || !loopPID(pid) {
 		return 0, false
 	}
-	return pid, true
+	return int(pid), true
 }
+
+// kill sends a signal. Tests replace it, so no test signals a real process.
+var kill = syscall.Kill
 
 // SignalLoop asks the live loop with this process ID to end, as Ctrl-C at
 // its terminal would: it cancels the bot's orders and lets go of the lock.
 func SignalLoop(pid int) error {
-	if pid <= 1 {
+	if !loopPID(int64(pid)) {
 		return errors.New("live: not a loop's process ID")
 	}
-	return syscall.Kill(pid, syscall.SIGTERM)
+	return kill(pid, syscall.SIGTERM)
 }
