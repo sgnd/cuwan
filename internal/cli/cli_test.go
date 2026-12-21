@@ -18,7 +18,8 @@ import (
 // TestMain makes sure no test opens a real window on the screen: a test
 // that wants a window answer sets its own.
 func TestMain(m *testing.M) {
-	askInWindow = func(string, string) (bool, bool) { return false, false }
+	askInWindow = func(string, string) (bool, error) { return false, errNoScreen }
+	runOsascript = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("no test runs osascript") }
 	os.Exit(m.Run())
 }
 
@@ -133,7 +134,7 @@ func asPerson(t *testing.T, answer string) {
 	prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
 	isAgent = func() bool { return false }
 	openTTY = func() (io.ReadWriteCloser, error) { return &fakeTTY{in: strings.NewReader(answer + "\n")}, nil }
-	askInWindow = func(string, string) (bool, bool) { return answer == "y", true }
+	askInWindow = func(string, string) (bool, error) { return answer == "y", nil }
 	t.Cleanup(func() { isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow })
 }
 
@@ -458,7 +459,7 @@ func TestAgentYesNeedsPerson(t *testing.T) {
 			onOS(t, system)
 			asked := false
 			prevWindow, prevTTY := askInWindow, openTTY
-			askInWindow = func(string, string) (bool, bool) { asked = true; return true, true }
+			askInWindow = func(string, string) (bool, error) { asked = true; return true, nil }
 			openTTY = func() (io.ReadWriteCloser, error) { asked = true; return &fakeTTY{in: strings.NewReader("y\n")}, nil }
 			code, e := call(t, a...)
 			askInWindow, openTTY = prevWindow, prevTTY
@@ -526,7 +527,7 @@ func TestTerminalAgentCannotGiveTheYesOnMac(t *testing.T) {
 		prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
 		isAgent = func() bool { return false }
 		openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
-		askInWindow = func(q, _ string) (bool, bool) { question = q; return false, true }
+		askInWindow = func(q, _ string) (bool, error) { question = q; return false, nil }
 		code, env := call(t, a...)
 		isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow
 		if code == 0 {
@@ -643,7 +644,7 @@ func TestStartQuestionNamesLeverageAndSize(t *testing.T) {
 	prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
 	isAgent = func() bool { return false }
 	openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
-	askInWindow = func(q, yes string) (bool, bool) { window, label = q, yes; return false, true }
+	askInWindow = func(q, yes string) (bool, error) { window, label = q, yes; return false, nil }
 	t.Cleanup(func() { isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow })
 	onOS(t, "linux")
 	_, _ = call(t, "run", "start", "g")

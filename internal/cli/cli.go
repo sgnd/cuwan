@@ -236,9 +236,12 @@ func confirm(command, question, yes string) error {
 		return fmt.Errorf("NEEDS_PERSON: a person runs this: %s", command)
 	}
 	if goos == "darwin" {
-		allowed, shown := askInWindow(question, yes)
-		if !shown {
+		allowed, err := askInWindow(question, yes)
+		if errors.Is(err, errNoScreen) {
 			return fmt.Errorf("NEEDS_PERSON: a person runs this at the Mac's own screen, where cuwan asks in a window: %s", command)
+		}
+		if err != nil {
+			return fmt.Errorf("the window that asks a person could not be shown (%v); nothing was done", err)
 		}
 		if !allowed {
 			return errors.New("not confirmed; nothing was done")
