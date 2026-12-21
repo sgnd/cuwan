@@ -8,7 +8,9 @@ Someone who can read `~/.cuwan` but has no store key must not recover an API
 key or a wallet key. A changed, moved or dropped part of the store must fail
 to open, never decrypt to something else. An AI agent driving cuwan must not
 be able to place a live order, remove data or switch off a guard without a
-person's yes.
+person's yes. On macOS this holds for cuwan's own program, with the
+keychain window as the last stop; on Linux an agent that runs as the same
+user is not stopped (see [SECURITY.md](../../SECURITY.md)).
 
 ## Sealed store
 
@@ -52,7 +54,8 @@ person's yes.
   terminal) gets NEEDS_PERSON with the command before any question.
 - A terminal cannot tell a person from an agent that drives one. On macOS
   the yes is given in a window (`osascript`, `internal/cli/window.go`), which
-  such an agent cannot answer; without a window (SSH) there is no yes. On
+  such an agent cannot answer; without a window (SSH) there is no yes, and
+  a window that cannot be shown is reported apart from a person's no. On
   Linux the yes is typed at `/dev/tty`, never read from stdin; without a
   terminal there is no yes, and an agent that drives a terminal can type
   it. The table in [SECURITY.md](../../SECURITY.md) says what each system

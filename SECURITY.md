@@ -52,9 +52,10 @@ time. No flag skips the question.
 | | macOS | Linux |
 |---|---|---|
 | Where the yes is given | A window of its own, with Cancel as the default button. It closes as a no after two minutes. | Typed at the terminal (`/dev/tty`). Stdin is never read as the answer. |
-| An AI agent that drives a terminal | cannot answer the window, unless that terminal app has the Accessibility permission (System Settings, Privacy & Security): then any program in it can click the button. | can type the yes, like a person. Run agents without a terminal. |
+| An AI agent that drives a terminal | cannot answer the window, unless the app the agent runs in (a terminal, an editor or a desktop agent app) has the Accessibility permission (System Settings, Privacy & Security): then any program in that app can click the button. | can give the yes, like a person. |
 | An AI agent that controls the screen | can click the button, like a person. | can type the yes. |
-| No window or no terminal | Nothing is done. Over SSH the answer is NEEDS_PERSON. | Nothing is done. |
+| A program that runs as you | can run its own build of cuwan, which does not ask. Then the keychain window is the only stop. Every cuwan command that opens the store reads the key, and its keychain window looks the same for each, so allow it only for a command you started yourself. | can give the yes and can read the store key (see the table above). Run agents as another user, or in a container without your session bus, when that matters. |
+| No window or no terminal | Nothing is done. Over SSH the answer is NEEDS_PERSON. If the window cannot be shown, cuwan says so, apart from a person's no. | Nothing is done. |
 
 An agent that sets `CUWAN_AGENT=1`, or whose output is not a terminal, gets
 NEEDS_PERSON with the command before any question is asked.
