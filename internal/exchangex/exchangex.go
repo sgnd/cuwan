@@ -60,6 +60,13 @@ type Exchange interface {
 	Permissions(ctx context.Context) (Permissions, error)
 }
 
+// Clock is a driver that signs requests with the venue's time. ClockOffset
+// reads that time again and returns the venue's clock minus this
+// computer's.
+type Clock interface {
+	ClockOffset(ctx context.Context) (time.Duration, error)
+}
+
 // Ticker is a last-price snapshot.
 type Ticker struct {
 	Symbol string

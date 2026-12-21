@@ -11,15 +11,21 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sgnd/cuwan/internal/exchangex"
 )
 
-// mock serves signed endpoints and checks the HMAC on every call.
+// mock serves signed endpoints and checks the HMAC on every call. It also
+// answers the venue's time, which is not signed and not counted in hits.
 func mock(t *testing.T, routes map[string]any) (*httptest.Server, *[]string) {
 	t.Helper()
 	var hits []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/time" || r.URL.Path == "/fapi/v1/time" {
+			_ = json.NewEncoder(w).Encode(map[string]int64{"serverTime": time.Now().UnixMilli()})
+			return
+		}
 		hits = append(hits, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
 		if r.Header.Get("X-MBX-APIKEY") != "k" {
 			t.Errorf("missing api key header")
