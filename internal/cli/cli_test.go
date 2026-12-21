@@ -34,6 +34,8 @@ type fakeEx struct {
 	held     float64
 	closes   int
 	leverage float64
+	book     bool // placed orders stay open on the book until cancelled
+	canceled map[string]bool
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -59,7 +61,20 @@ func (f *fakeEx) Positions(context.Context) ([]exchangex.Position, error) {
 	return []exchangex.Position{{Symbol: "BTCUSDT", Side: "long", Size: f.held, EntryPrice: 95}}, nil
 }
 func (f *fakeEx) OpenOrders(context.Context, string) ([]exchangex.Order, error) {
-	return nil, nil
+	if !f.book {
+		return nil, nil
+	}
+	var open []exchangex.Order
+	for cid := range f.orders {
+		if !f.filled(cid) && !f.canceled[cid] {
+			open = append(open, exchangex.Order{ID: cid, ClientOID: cid, Status: "open"})
+		}
+	}
+	return open, nil
+}
+func (f *fakeEx) filled(cid string) bool {
+	r := f.orders[cid]
+	return (f.fillBuys && r.Side == "buy") || (r.IOC && r.ReduceOnly)
 }
 func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.Order, error) {
 	f.note("place")
@@ -78,14 +93,20 @@ func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.
 	}
 	return exchangex.Order{ID: r.ClientOID, ClientOID: r.ClientOID, Status: "open"}, nil
 }
-func (f *fakeEx) CancelOrder(context.Context, string, string, string) error {
+func (f *fakeEx) CancelOrder(_ context.Context, _, _, cid string) error {
 	f.note("cancel")
+	if f.canceled == nil {
+		f.canceled = map[string]bool{}
+	}
+	f.canceled[cid] = true
 	return nil
 }
 func (f *fakeEx) OrderStatus(_ context.Context, _, id, cid string) (exchangex.Order, error) {
-	r := f.orders[cid]
-	if (f.fillBuys && r.Side == "buy") || (r.IOC && r.ReduceOnly) {
-		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled", Filled: r.Qty}, nil
+	if f.filled(cid) {
+		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled", Filled: f.orders[cid].Qty}, nil
+	}
+	if f.book && !f.canceled[cid] {
+		return exchangex.Order{ID: id, ClientOID: cid, Status: "open"}, nil
 	}
 	return exchangex.Order{ID: id, ClientOID: cid, Status: "canceled"}, nil
 }

@@ -25,8 +25,24 @@ var runEvery = 5 * time.Second
 // maxStepErrors failed steps in a row halt the bot.
 const maxStepErrors = 6
 
+// loopSignals delivers the signals that end a live loop. Tests replace it,
+// so no test sends a real signal to its own process.
+var loopSignals = func() (<-chan os.Signal, func()) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	return c, func() { signal.Stop(c) }
+}
+
 // stopWait is how long `run stop` waits for a running loop to let go.
 var stopWait = 60 * time.Second
+
+// haltWait bounds the cancels of a halt, so a loop ended by a signal lets
+// go well within stopWait even when the venue does not answer.
+const haltWait = 30 * time.Second
+
+// signalLoop asks the live loop with this process ID to end. Tests replace
+// it, so no test signals a real process.
+var signalLoop = live.SignalLoop
 
 // bot loads a bot with its futures flag set from its exchange's market. fit
 // is the error when the bot's leverage does not fit that market.
@@ -113,7 +129,6 @@ func start(e *env, f *flags) int {
 		return out.Fail("run.start", err, 1)
 	}
 	defer lock.Unlock()
-	live.ClearStop(e.dir, bot.Name)
 
 	var prev store.Runtime
 	had := false
@@ -178,12 +193,16 @@ func dryRun(bot *store.Bot, mid float64) int {
 }
 
 // runLoop steps the engine while this process holds the bot's lock. It
-// ends on a signal, a stop request, a stop by the guard or an exit, or too
-// many failed steps in a row.
+// ends on a signal, a stop by the guard or an exit, or too many failed
+// steps in a row. A signal (Ctrl-C, `run stop`, the system stopping the
+// process) halts the bot: its orders are cancelled first. Nothing else from
+// outside ends the loop.
 func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime) int {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(sig)
+	sig, stopSignals := loopSignals()
+	defer stopSignals()
+	if err := live.MarkLoop(e.dir, bot.Name); err != nil {
+		return halt(e, bot, drv, rt, "cannot write the loop's process ID for `run stop`: "+err.Error())
+	}
 	tick := time.NewTicker(runEvery)
 	defer tick.Stop()
 	ctx := context.Background()
@@ -191,16 +210,9 @@ func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime) 
 	fails := 0
 	for {
 		select {
-		case <-sig:
-			rt.Status = "unguarded" // orders stay on the book with no guard watching
-			_ = save()
-			_ = e.audit("run.signal", map[string]any{"bot": bot.Name})
-			alert(bot.Name, "the loop ended by a signal; orders are on the book and unguarded; run `cuwan run start "+bot.Name+"` to resume or `cuwan run stop "+bot.Name+"`")
-			return 0
+		case s := <-sig:
+			return halt(e, bot, drv, rt, "the loop ended by a signal ("+s.String()+")")
 		case <-tick.C:
-		}
-		if live.StopRequested(e.dir, bot.Name) {
-			return 0 // let go of the lock; `run stop` takes over
 		}
 		res, err := live.Step(ctx, bot, drv, rt, save)
 		var ce *live.CloseError
@@ -226,7 +238,9 @@ func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime) 
 
 // halt cancels what it can, marks the bot halted, and tells a person.
 func halt(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, reason string) int {
-	if err := live.CancelAll(context.Background(), bot, drv, rt, e.saver(rt)); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), haltWait)
+	defer cancel()
+	if err := live.CancelAll(ctx, bot, drv, rt, e.saver(rt)); err != nil {
 		reason += "; cancelling also failed: " + err.Error()
 	}
 	rt.Status = "halted"
@@ -291,7 +305,6 @@ func stop(e *env, name string, flatten bool) int {
 		return out.Fail("run.stop", err, 1)
 	}
 	defer lock.Unlock()
-	defer live.ClearStop(e.dir, name)
 	var rt store.Runtime
 	ok := false
 	_ = e.st.View(func(s *store.State) error { rt, ok = s.Runtimes[name]; return nil })
@@ -328,21 +341,32 @@ func stop(e *env, name string, flatten bool) int {
 	return 0
 }
 
-// takeOver gets the bot's lock, asking a running loop to let go first.
+// takeOver gets the bot's lock. When a live loop holds it, takeOver signals
+// that loop, which cancels the bot's orders, marks it halted and lets go.
 func takeOver(dir, bot string) (*live.Lock, error) {
-	lock, err := live.TryLock(dir, bot)
-	if !errors.Is(err, live.ErrLocked) {
-		return lock, err
-	}
-	if err := live.RequestStop(dir, bot); err != nil {
-		return nil, err
-	}
-	for deadline := time.Now().Add(stopWait); time.Now().Before(deadline); {
-		time.Sleep(100 * time.Millisecond)
-		if lock, err = live.TryLock(dir, bot); !errors.Is(err, live.ErrLocked) {
+	signalled := false
+	for deadline := time.Now().Add(stopWait); ; time.Sleep(100 * time.Millisecond) {
+		lock, err := live.TryLock(dir, bot)
+		if !errors.Is(err, live.ErrLocked) {
 			return lock, err
 		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		if signalled {
+			continue
+		}
+		// A loop that is still starting has not written its ID yet, and
+		// another `run stop` holds the lock without one: look again.
+		if pid, ok := live.LoopPID(dir, bot); ok {
+			if err := signalLoop(pid); err != nil {
+				return nil, fmt.Errorf("cannot signal the running loop: %w; nothing was cancelled", err)
+			}
+			signalled = true
+		}
 	}
-	live.ClearStop(dir, bot) // do not leave a request that would stop a later loop
-	return nil, fmt.Errorf("the running loop did not stop within %s; nothing was cancelled", stopWait)
+	if signalled {
+		return nil, fmt.Errorf("the running loop did not let go within %s; run `cuwan run status %s` to see what it cancelled", stopWait, bot)
+	}
+	return nil, fmt.Errorf("the bot's lock stayed taken for %s and no live loop holds it; nothing was cancelled", stopWait)
 }

@@ -402,31 +402,6 @@ func TestEmptyIDsDoNotMatch(t *testing.T) {
 	}
 }
 
-func TestLock(t *testing.T) {
-	dir := t.TempDir()
-	l, err := TryLock(dir, "g")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := TryLock(dir, "g"); !errors.Is(err, ErrLocked) {
-		t.Fatalf("second lock: %v", err)
-	}
-	if StopRequested(dir, "g") {
-		t.Fatal("stop before request")
-	}
-	_ = RequestStop(dir, "g")
-	if !StopRequested(dir, "g") {
-		t.Fatal("stop not seen")
-	}
-	ClearStop(dir, "g")
-	l.Unlock()
-	l2, err := TryLock(dir, "g")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l2.Unlock()
-}
-
 func (b *book) Rules(context.Context, string) (exchangex.SymbolRules, error) {
 	return b.rules, nil
 }
