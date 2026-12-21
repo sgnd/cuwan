@@ -47,7 +47,7 @@ func exits(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store
 		if err := Flatten(ctx, bot, ex, rt, save); err != nil {
 			return Result{}, true, &CloseError{Err: err}
 		}
-		return Result{Stopped: true, Reason: reason}, true, nil
+		return Result{Stopped: true, Reason: withSoldNote(reason, bot, rt)}, true, nil
 	}
 	if bot.TakeProfit > 0 && px >= bot.TakeProfit {
 		return stop(fmt.Sprintf("take-profit: price %g reached %g", px, bot.TakeProfit))
@@ -110,7 +110,7 @@ func trail(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store
 		if err := Flatten(ctx, bot, ex, rt, save); err != nil {
 			return Result{}, true, &CloseError{Err: err}
 		}
-		return Result{Stopped: true, Reason: fmt.Sprintf("trail limit: the range would move more than one width below %g-%g", bot.Lower, bot.Upper)}, true, nil
+		return Result{Stopped: true, Reason: withSoldNote(fmt.Sprintf("trail limit: the range would move more than one width below %g-%g", bot.Lower, bot.Upper), bot, rt)}, true, nil
 	}
 	if lo+n*step <= 0 {
 		return Result{}, true, fmt.Errorf("trail would move the range to %g or below; stop the bot", lo+n*step)

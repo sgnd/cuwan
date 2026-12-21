@@ -701,3 +701,31 @@ func TestTickFollowsOrderPrice(t *testing.T) {
 		}
 	}
 }
+
+// A spot bot that sold more than it bought has nothing to sell back: an
+// exit stops it without a close order, never buys back, and says so.
+func TestSpotExitWithANegativeNetStopsWithoutBuyingBack(t *testing.T) {
+	b := newBook(100)
+	bot := *gridBot
+	bot.TakeProfit = 120
+	rt, save, _ := start(t, b, &bot)
+	b.fill(t, "sell", 105)
+	if _, err := Step(context.Background(), &bot, b, rt, save); err != nil {
+		t.Fatal(err)
+	}
+	if NetSize(rt) >= 0 {
+		t.Fatalf("net %g, want below 0", NetSize(rt))
+	}
+	b.placed = nil
+	b.price = 121
+	res, err := Step(context.Background(), &bot, b, rt, save)
+	if err != nil || !res.Stopped || rt.Status != "stopped" {
+		t.Fatalf("res %+v err %v status %s", res, err, rt.Status)
+	}
+	if len(b.placed) != 0 {
+		t.Errorf("orders placed: %+v", b.placed)
+	}
+	if !strings.Contains(res.Reason, "take-profit") || !strings.Contains(res.Reason, "nothing to sell back") {
+		t.Errorf("reason %q", res.Reason)
+	}
+}
