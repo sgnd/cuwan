@@ -636,14 +636,16 @@ func TestRunStopWithAFolderThatCannotBeWritten(t *testing.T) {
 		t.Skip("root writes into a read-only folder")
 	}
 	for _, c := range []struct {
-		name                     string
-		pending, flatten, refuse bool
+		name                                   string
+		pending, flatten, refuse, gone, filled bool
 	}{
-		{"cancel", false, false, false},
-		{"cancel with a pending order", true, false, false},
-		{"cancel with a refused cancel", false, false, true},
-		{"flatten", false, true, false},
-		{"flatten with a pending order", true, true, false},
+		{name: "cancel"},
+		{name: "cancel with a pending order", pending: true},
+		{name: "cancel with a refused cancel", refuse: true},
+		{name: "cancel with an order the venue no longer finds", gone: true},
+		{name: "cancel with an order that filled", filled: true},
+		{name: "flatten", flatten: true},
+		{name: "flatten with a pending order", pending: true, flatten: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fx := &fakeEx{perms: permsTrade, book: true, fillBuys: c.flatten}
@@ -676,6 +678,12 @@ func TestRunStopWithAFolderThatCannotBeWritten(t *testing.T) {
 			if c.refuse {
 				fx.refuse = onBook[0]
 			}
+			if c.gone {
+				fx.gone = onBook[0]
+			}
+			if c.filled {
+				fx.done = onBook[0]
+			}
 			fx.calls = nil
 			if err := os.Chmod(home, 0o500); err != nil {
 				t.Fatal(err)
@@ -692,8 +700,17 @@ func TestRunStopWithAFolderThatCannotBeWritten(t *testing.T) {
 				t.Errorf("cancels %d, want every one of the %d orders on the book: %v", n, len(onBook), fx.calls)
 			}
 			cancelled, left := segment(msg, "cancelled on the exchange: "), segment(msg, "not cancelled: ")
+			notFound, filled := segment(msg, "not found on the exchange (already gone, or never placed): "), segment(msg, "filled before its cancel: ")
 			for _, cid := range onBook {
 				switch {
+				case cid == fx.gone:
+					if !strings.Contains(notFound, cid) || strings.Contains(cancelled, cid) {
+						t.Errorf("%s, which the venue no longer finds, is not named as not found: %q", cid, msg)
+					}
+				case cid == fx.done:
+					if !strings.Contains(filled, cid) || strings.Contains(cancelled, cid) {
+						t.Errorf("%s, which filled, is not named as filled: %q", cid, msg)
+					}
 				case cid == fx.refuse:
 					if fx.canceled[cid] || !strings.Contains(left, cid) || !strings.Contains(left, "refused the cancel") || strings.Contains(cancelled, cid) {
 						t.Errorf("refused %s: cancelled %v, error %q", cid, fx.canceled[cid], msg)

@@ -370,7 +370,7 @@ func stop(e *env, name string, flatten bool) int {
 		return out.Fail("run.stop", err, 1)
 	}
 	onBook := liveOrders(&rt)
-	var notSaved error // the first save that failed: the cuwan folder cannot be written
+	var notSaved error // the first save that failed: cuwan cannot save to its folder
 	save := func() error {
 		err := e.saver(&rt)()
 		if err != nil && notSaved == nil {
@@ -415,7 +415,8 @@ func liveOrders(rt *store.Runtime) []string {
 	return ids
 }
 
-// stopNotSaved ends a stop when the cuwan folder cannot be written. It still
+// stopNotSaved ends a stop when cuwan cannot save to its folder (a full disk,
+// say). It still
 // cancels every order of the bot, records nothing, and says which of the
 // orders that were on the exchange (onBook) it cancelled and which it did
 // not. With --flatten it does not close the position: a close order is
@@ -435,13 +436,16 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 	for _, o := range rt.Orders {
 		status[o.ClientOID] = o.Status
 	}
-	var cancelled, never, filled, left []string
+	var cancelled, notFound, filled, left []string
 	for _, id := range onBook {
 		switch status[id] {
 		case live.StatusCanceled:
 			cancelled = append(cancelled, id)
 		case live.StatusFailed:
-			never = append(never, id)
+			// The venue did not find it after its cancel: it was never
+			// placed, or the venue no longer keeps it (some forget an old
+			// cancelled order).
+			notFound = append(notFound, id)
 		case live.StatusFilled:
 			filled = append(filled, id)
 		default:
@@ -454,7 +458,7 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 		ids   []string
 	}{
 		{"cancelled on the exchange", cancelled},
-		{"never on the exchange", never},
+		{"not found on the exchange (already gone, or never placed)", notFound},
 		{"filled before its cancel", filled},
 		{"not cancelled", left},
 	} {
@@ -465,8 +469,7 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 	if len(left) > 0 {
 		parts[len(parts)-1] += why
 	}
-	// Below 1e-12 the engine counts a position as flat.
-	if net := live.NetSize(rt); flatten && math.Abs(net) >= 1e-12 {
+	if net := live.NetSize(rt); flatten && math.Abs(net) >= live.Eps {
 		parts = append(parts, fmt.Sprintf("the bot's own position of %g is not closed: cuwan records a close order before it sends it, so close it on the exchange", net))
 	}
 	parts = append(parts,

@@ -70,7 +70,7 @@ func guard(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store
 		return "", nil
 	}
 	net := NetSize(rt)
-	if math.Abs(net) < eps {
+	if math.Abs(net) < Eps {
 		return "", nil
 	}
 	p, err := position(ctx, bot, ex)
