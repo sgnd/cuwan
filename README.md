@@ -29,20 +29,30 @@ drive it:
 It is built like [komando](https://github.com/sgnd/komando): one static
 binary for macOS and Linux, a sealed local store, and secrets referred to
 as `secret:NAME`. Windows waits for a key store backend. The whole CLI is
-about 4,600 lines of Go, small enough to read in an afternoon.
+about 5,300 lines of Go, small enough to read in an afternoon.
+
+## Status
+
+cuwan is stable from v1.0.0: its commands, flags, JSON output and store
+format change only in a new major version. The one command structure in
+`docs/plan.md` is such a change and ships as v2.0.0.
+
+cuwan is a tool. It gives no trading advice and never holds your funds. A
+grid bot can lose money. The guards limit some losses and do not prevent
+them; a close that fails halts the bot and tells you.
+
+| Part | State |
+|---|---|
+| Binance spot and USD-M futures | Live and testnet |
+| Hyperliquid perps | Testnet only, until its testnet run is recorded |
+| macOS and Linux, amd64 and arm64 | An archive in every release, with signed checksums |
+| Windows | No build yet: it waits for a Windows key store |
+| Web app, iPhone and iPad app, hosted bots (paid) | Coming soon |
 
 ## Install
 
-There is no release yet. Until the first one, build cuwan from source:
-
-```bash
-git clone https://github.com/sgnd/cuwan.git
-cd cuwan && make build
-./bin/cuwan version
-```
-
-From the first release on, one line installs it on macOS and Linux (amd64
-and arm64):
+From v1.0.0 on, one line installs cuwan on macOS and Linux (amd64 and
+arm64):
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | sh
@@ -55,15 +65,16 @@ that. It looks up the newest release's tag once and takes every file from
 that tag. It installs to
 `/usr/local/bin` when you can write there, otherwise to `~/.local/bin`, and
 never runs `sudo`. Set `CUWAN_INSTALL_DIR` for another folder and
-`CUWAN_VERSION=v0.1.0` for one version. To check a download by hand, see
+`CUWAN_VERSION=v1.0.0` for one version. To check a download by hand, see
 [SECURITY.md](SECURITY.md#check-a-release).
 
-## Venues
+To build from source instead:
 
-| Venue | Live |
-|---|---|
-| Binance spot and USD-M | yes |
-| Hyperliquid perps | testnet only, until its testnet run is recorded |
+```bash
+git clone https://github.com/sgnd/cuwan.git
+cd cuwan && make build
+./bin/cuwan version
+```
 
 ## First commands
 
@@ -137,8 +148,8 @@ lists every way a loop ends and what each leaves on the exchange.
   new order, then cancel its orders there; a futures position stays open
   until you close it there. Stop `cuwan` at the Mac later: with its key
   turned off, it cannot cancel anything itself.
-- An exchange says where it trades: `--live` or `--testnet`. A futures
-  exchange needs `--leverage`, a whole number from 1 to 20.
+- An exchange says where it trades: `--live` or `--testnet`. A bot on a
+  futures exchange needs `bot add --leverage`, a whole number from 1 to 20.
 - cuwan refuses a key that can withdraw or transfer funds.
 - Leverage is capped at 20x.
 - The preventive close reads the venue's mark price and fires before the
