@@ -1,21 +1,39 @@
 #!/bin/sh
 # Install the latest cuwan release.
 #
-#   curl -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | sh
+#   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | sh
 #
-# Installs to /usr/local/bin when writable, otherwise ~/.local/bin.
-# Override with CUWAN_INSTALL_DIR. Pin a version with CUWAN_VERSION=v0.0.1.
+# Installs to /usr/local/bin when you can write there, otherwise to
+# ~/.local/bin; it never runs sudo. Override with CUWAN_INSTALL_DIR=/some/dir.
+# Install one version with CUWAN_VERSION=v0.1.0.
+#
+# A release is installed only when its checksums.txt is signed with the
+# cuwan project's key (checksums.txt.sig), names the version asked for, and
+# the archive matches it. The check needs OpenSSL 3 or perl; a computer with
+# neither installs nothing. To check as well that an archive was built by
+# the cuwan release workflow, download it and run
+# `gh attestation verify FILE --repo sgnd/cuwan` (see SECURITY.md).
 set -eu
 
 REPO="sgnd/cuwan"
+# The cuwan project's release keys: Ed25519 public keys in base64, with a
+# space between two. The release workflow signs with the private key and
+# checks the signature with this line before it publishes anything. While
+# the line is empty, this script installs nothing (there is nothing to
+# check a release with) and says so, and the release workflow stops before
+# it publishes a release.
+KEYS=""
+
+source_hint="To use cuwan now, build it from source:
+  git clone https://github.com/$REPO.git && cd cuwan && make build && ./bin/cuwan version"
 
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$os" in
   linux | darwin) ;;
   mingw* | msys* | cygwin*)
-    echo "cuwan runs on macOS and Linux; Windows waits for a key store backend." >&2
+    echo "cuwan runs on macOS and Linux. Windows waits for a key store, so there is no Windows release." >&2
     exit 1 ;;
-  *) echo "cuwan supports macOS and Linux; there is no release for $os." >&2; exit 1 ;;
+  *) echo "cuwan runs on macOS and Linux; there is no release for $os." >&2; exit 1 ;;
 esac
 
 case "$(uname -m)" in
@@ -24,47 +42,291 @@ case "$(uname -m)" in
   *) echo "There is no cuwan release for this CPU ($(uname -m)): amd64 and arm64 only." >&2; exit 1 ;;
 esac
 
+# a key is 32 bytes: 44 characters of base64
+keys=
+for key in $KEYS; do
+  if printf '%s\n' "$key" | grep -Eq '^[A-Za-z0-9+/]{43}=$'; then keys="$keys $key"; fi
+done
+if [ -z "$keys" ]; then
+  echo "This install.sh holds no release key yet, so it cannot check that a release comes from the cuwan project; nothing was installed." >&2
+  echo "cuwan is installed this way from its first signed release on; see https://github.com/$REPO/releases" >&2
+  echo "$source_hint" >&2
+  exit 1
+fi
+
 for tool in curl tar; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "The installer needs $tool." >&2; exit 1; }
+  command -v "$tool" >/dev/null 2>&1 || { echo "The installer needs $tool. Install it, then run the line again." >&2; exit 1; }
 done
 
 if [ -n "${CUWAN_INSTALL_DIR:-}" ]; then
-  dir=$CUWAN_INSTALL_DIR
-  mkdir -p "$dir"
-elif [ -w /usr/local/bin ] 2>/dev/null || mkdir -p /usr/local/bin 2>/dev/null && [ -w /usr/local/bin ]; then
-  dir=/usr/local/bin
-else
-  dir=${HOME}/.local/bin
-  mkdir -p "$dir"
-fi
-
-ver=${CUWAN_VERSION:-latest}
-if [ "$ver" = latest ]; then
-  ver=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
-  if [ -z "$ver" ]; then
-    echo "cuwan: no GitHub Release published yet. Build from source:" >&2
-    echo "  git clone https://github.com/$REPO.git && cd cuwan && make build && ./bin/cuwan version" >&2
+  dir="$CUWAN_INSTALL_DIR"
+  mkdir -p "$dir" 2>/dev/null || true
+  if [ ! -d "$dir" ] || [ ! -w "$dir" ]; then
+    echo "CUWAN_INSTALL_DIR=$dir is not a folder you can write to, and this installer never runs sudo." >&2
+    echo "Choose a folder you own, or leave CUWAN_INSTALL_DIR out to use /usr/local/bin or ~/.local/bin." >&2
+    echo "If cuwan must go into $dir, which needs root, run the line with 'sudo env CUWAN_INSTALL_DIR=$dir sh' in place of 'sh'." >&2
     exit 1
+  fi
+else
+  dir="/usr/local/bin"
+  if [ ! -w "$dir" ]; then
+    dir="$HOME/.local/bin"
+    mkdir -p "$dir"
   fi
 fi
 
-asset="cuwan_${os}_${arch}.tar.gz"
-url="https://github.com/$REPO/releases/download/${ver}/${asset}"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-curl -fsSL "$url" -o "$tmp/$asset"
-curl -fsSL "https://github.com/$REPO/releases/download/${ver}/checksums.txt" -o "$tmp/checksums.txt"
-want=$(awk -v a="$asset" '$2 == a { print $1 }' "$tmp/checksums.txt")
-if command -v sha256sum >/dev/null 2>&1; then
-  got=$(sha256sum "$tmp/$asset" | awk '{ print $1 }')
-else
-  got=$(shasum -a 256 "$tmp/$asset" | awk '{ print $1 }')
+file="cuwan_${os}_${arch}.tar.gz"
+base="https://github.com/$REPO/releases/latest/download"
+# v: the version asked for; empty: the newest release
+v=
+if [ -n "${CUWAN_VERSION:-}" ]; then
+  case "$CUWAN_VERSION" in
+    *[!A-Za-z0-9.+-]* | *..* | .* | -*)
+      echo "CUWAN_VERSION=$CUWAN_VERSION is not a cuwan version. Write it as v0.1.0; see https://github.com/$REPO/releases" >&2
+      exit 1 ;;
+    v*) v=$CUWAN_VERSION ;;
+    *) v=v$CUWAN_VERSION ;;
+  esac
+  base="https://github.com/$REPO/releases/download/$v"
 fi
-if [ -z "$want" ] || [ "$want" != "$got" ]; then
-  echo "cuwan: the checksum of $asset does not match checksums.txt; nothing was installed." >&2
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/cuwan-install.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+prev=$(command -v cuwan 2>/dev/null || true)
+
+# fetch URL FILE: download over HTTPS only, redirects included
+fetch() {
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$2" "$1"
+}
+
+# get URL FILE: download, or say in words why not
+get() {
+  rc=0
+  fetch "$1" "$2" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  # curl ends with 22 when the release has no such file
+  if [ "$rc" -eq 22 ] && [ -n "$v" ]; then
+    echo "There is no cuwan $v for $os/$arch. See https://github.com/$REPO/releases" >&2
+  elif [ "$rc" -eq 22 ]; then
+    echo "There is no cuwan release for $os/$arch to download yet. See https://github.com/$REPO/releases" >&2
+    echo "$source_hint" >&2
+  else
+    echo "Could not download cuwan. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
+  fi
+  exit 1
+}
+
+# sha256_of FILE: the sha256 of FILE, in hex
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+# checked_by PROGRAM KEY SIGNATURE: PROGRAM finds that SIGNATURE (base64) is
+# the signature of checksums.txt by KEY (base64)
+checked_by() {
+  case "$1" in
+    openssl)
+      # the key as OpenSSL reads it: the 12 bytes that say "Ed25519 public
+      # key" (MCowBQYDK2VwAyEA in base64), then the key
+      printf '%s\n' '-----BEGIN PUBLIC KEY-----' "MCowBQYDK2VwAyEA$2" '-----END PUBLIC KEY-----' >"$tmp/key"
+      printf '%s' "$3" | openssl base64 -d -A >"$tmp/sig" 2>/dev/null || return 1
+      openssl pkeyutl -verify -pubin -inkey "$tmp/key" -rawin -in "$tmp/checksums.txt" -sigfile "$tmp/sig" >/dev/null 2>&1
+      ;;
+    perl) perl -e "$ed25519_pl" "$2" "$3" "$tmp/checksums.txt" >/dev/null 2>&1 ;;
+  esac
+}
+
+# can_check PROGRAM: PROGRAM is here and can check an Ed25519 signature
+# (the openssl of macOS is LibreSSL, which cannot; OpenSSL 3 can)
+can_check() {
+  command -v "$1" >/dev/null 2>&1 || return 1
+  case "$1" in
+    openssl) openssl pkeyutl -help 2>&1 | grep -q -e -rawin ;;
+    perl) perl -MMath::BigInt -MDigest::SHA -MMIME::Base64 -e 1 >/dev/null 2>&1 ;;
+  esac
+}
+
+# Ed25519 (RFC 8032) in perl, for a computer without OpenSSL 3: ends with 0
+# when the signature (base64) of the file is by the key (base64).
+# shellcheck disable=SC2016 # perl's variables, not the shell's
+ed25519_pl='
+use strict; use warnings;
+use Math::BigInt; use Digest::SHA qw(sha512); use MIME::Base64;
+my ($key, $sig) = map { decode_base64($_) } @ARGV[0, 1];
+exit 1 unless length($key) == 32 && length($sig) == 64;
+open(my $fh, "<:raw", $ARGV[2]) or exit 1;
+my $msg = do { local $/; <$fh> };
+my $two255 = Math::BigInt->new(2)->bpow(255);
+my $p = $two255 - 19;
+my $L = Math::BigInt->new(2)->bpow(252) + Math::BigInt->new("27742317777372353535851937790883648493");
+my $d = (Math::BigInt->new(-121665) * Math::BigInt->new(121666)->bmodinv($p)) % $p;
+my $sqrtm1 = Math::BigInt->new(2)->bmodpow(($p - 1) / 4, $p);
+# a number from its bytes, lowest first
+sub num { Math::BigInt->new("0x" . unpack("H*", scalar reverse $_[0])) }
+# the point with this y whose x is odd (sign 1) or even (sign 0), if any
+sub point {
+  my ($y, $sign) = @_;
+  return if $y >= $p;
+  my $xx = (($y * $y - 1) * (($d * $y * $y + 1) % $p)->bmodinv($p)) % $p;
+  my $x = $xx->copy->bmodpow(($p + 3) / 8, $p);
+  $x = ($x * $sqrtm1) % $p if ($x * $x - $xx) % $p != 0;
+  return if ($x * $x - $xx) % $p != 0;
+  return if $x == 0 && $sign == 1;
+  $x = $p - $x if $x % 2 != $sign;
+  return [$x, $y, Math::BigInt->new(1), ($x * $y) % $p];
+}
+sub add {
+  my ($P, $Q) = @_;
+  my $A = (($P->[1] - $P->[0]) * ($Q->[1] - $Q->[0])) % $p;
+  my $B = (($P->[1] + $P->[0]) * ($Q->[1] + $Q->[0])) % $p;
+  my $C = (2 * $P->[3] * $Q->[3] * $d) % $p;
+  my $D = (2 * $P->[2] * $Q->[2]) % $p;
+  my ($E, $F, $G, $H) = ($B - $A, $D - $C, $D + $C, $B + $A);
+  return [($E * $F) % $p, ($G * $H) % $p, ($F * $G) % $p, ($E * $H) % $p];
+}
+sub mul {
+  my ($n, $P) = @_;
+  my $Q = [Math::BigInt->new(0), Math::BigInt->new(1), Math::BigInt->new(1), Math::BigInt->new(0)];
+  for my $bit (split //, substr($n->as_bin, 2)) {
+    $Q = add($Q, $Q);
+    $Q = add($Q, $P) if $bit;
+  }
+  return $Q;
+}
+sub bytes {
+  my $P = shift;
+  my $zi = $P->[2]->copy->bmodinv($p);
+  my ($x, $y) = (($P->[0] * $zi) % $p, ($P->[1] * $zi) % $p);
+  $y = $y + $two255 if $x % 2 == 1;
+  my $h = substr($y->as_hex, 2);
+  return scalar reverse pack("H*", ("0" x (64 - length $h)) . $h);
+}
+my $base = point((4 * Math::BigInt->new(5)->bmodinv($p)) % $p, 0);
+my $ky = num($key);
+my $A = point($ky % $two255, $ky >= $two255 ? 1 : 0) or exit 1;
+my $s = num(substr($sig, 32));
+exit 1 if $s >= $L;
+my $h = num(sha512(substr($sig, 0, 32) . $key . $msg)) % $L;
+my $negA = [($p - $A->[0]) % $p, $A->[1], $A->[2], ($p - $A->[3]) % $p];
+exit(bytes(add(mul($s, $base), mul($h, $negA))) eq substr($sig, 0, 32) ? 0 : 1);
+'
+
+refused="nothing was installed. Do not install it another way: someone may have replaced the release's files.
+Run the line again; if it happens again, report it privately at https://github.com/$REPO/security"
+
+# check_signature: stop unless checksums.txt is signed with one of keys
+check_signature() {
+  rc=0
+  fetch "$base/checksums.txt.sig" "$tmp/checksums.txt.sig" 2>/dev/null || rc=$?
+  # curl ends with 22 when the release has no such file
+  if [ "$rc" -eq 22 ]; then
+    echo "This release has no signature (checksums.txt.sig), so the installer cannot tell it comes from the cuwan project; $refused" >&2
+    exit 1
+  elif [ "$rc" -ne 0 ]; then
+    echo "Could not download the release's signature (checksums.txt.sig), so nothing was installed. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
+    exit 1
+  fi
+  # a signature is 64 bytes: 88 characters of base64, one signature a line
+  sigs=$(tr -d '\r' <"$tmp/checksums.txt.sig" | head -n 8 | grep -E '^[A-Za-z0-9+/]{86}==$' || true)
+  if [ -z "$sigs" ]; then
+    echo "This release has no signature (its checksums.txt.sig holds none), so the installer cannot tell it comes from the cuwan project; $refused" >&2
+    exit 1
+  fi
+  able=
+  for program in openssl perl; do
+    can_check "$program" || continue
+    able=yes
+    for key in $keys; do
+      for sig in $sigs; do
+        if checked_by "$program" "$key" "$sig"; then return 0; fi
+      done
+    done
+  done
+  if [ -z "$able" ]; then
+    echo "The installer checks that a release is signed by the cuwan project, and needs OpenSSL 3 or perl (with Math::BigInt) for that. This computer has neither, so nothing was installed." >&2
+    echo "Install one (the package is named openssl or perl), then run the line again." >&2
+    exit 1
+  fi
+  echo "This release is not signed with the cuwan project's key; $refused" >&2
+  exit 1
+}
+
+# check_version: stop unless the signed checksums.txt is the release asked
+# for: its first line names that version (any version for the newest).
+# Without this the signed files of an older release, put under a newer
+# tag, would install.
+check_version() {
+  # shellcheck disable=SC2046 # the line's words, one argument each
+  set -- $(head -n 1 "$tmp/checksums.txt" | tr -d '\r')
+  if [ $# -ne 3 ] || [ "$1" != cuwan-release ]; then
+    echo "This release does not name its version, though every signed release does; $refused" >&2
+    exit 1
+  fi
+  if [ -n "$v" ] && [ "$2" != "$v" ]; then
+    echo "The release under $v holds cuwan $2; $refused" >&2
+    exit 1
+  fi
+  echo "Installing cuwan $2 (released $3)"
+}
+
+echo "Downloading $file ..."
+get "$base/$file" "$tmp/$file"
+get "$base/checksums.txt" "$tmp/checksums.txt"
+
+echo "Verifying signature ..."
+check_signature
+check_version
+
+echo "Verifying checksum ..."
+expected=$(awk -v f="$file" '$2 == f { print $1 }' "$tmp/checksums.txt")
+actual=$(sha256_of "$tmp/$file")
+if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+  echo "The download does not match checksums.txt of its release; nothing was installed." >&2
+  echo "Run the line again; if it happens again, report it at https://github.com/$REPO/issues" >&2
   exit 1
 fi
-tar -xzf "$tmp/$asset" -C "$tmp"
-install -m 755 "$tmp/cuwan" "$dir/cuwan"
-echo "Installed cuwan to $dir/cuwan"
-"$dir/cuwan" version
+
+tar --no-same-owner -xzf "$tmp/$file" -C "$tmp"
+
+new="$dir/.cuwan.new.$$"
+trap 'rm -rf "$tmp"; rm -f "$new"' EXIT
+cp "$tmp/cuwan" "$new"
+chmod 755 "$new"
+mv -f "$new" "$dir/cuwan"
+
+echo "Installed: $dir/cuwan"
+case ":$PATH:" in
+  *":$dir:"*) ;;
+  *)
+    case "${SHELL:-}" in
+      */zsh) rc="$HOME/.zshrc" ;;
+      */bash) if [ "$os" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
+      *) rc="your shell's startup file" ;;
+    esac
+    echo
+    echo "Your terminal does not look in $dir yet. Run this line now,"
+    echo "and add it to $rc so it stays:"
+    echo
+    echo "  export PATH=\"$dir:\$PATH\""
+    ;;
+esac
+hash -r 2>/dev/null || true
+now=$(command -v cuwan 2>/dev/null || true)
+if [ -n "$now" ] && [ "$now" != "$dir/cuwan" ]; then
+  echo
+  echo "Note: your terminal runs another cuwan first: $now"
+  echo "Remove that one, or install into its folder:"
+  echo "  curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | CUWAN_INSTALL_DIR=${now%/*} sh"
+fi
+echo
+if [ -n "$prev" ]; then
+  echo "Updated. Try: cuwan version"
+else
+  echo "Next:"
+  echo "  cuwan doctor"
+  echo "  cuwan guide"
+fi
+echo "Help: cuwan --help, or https://github.com/$REPO"

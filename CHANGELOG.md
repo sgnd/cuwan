@@ -37,6 +37,12 @@ its highlights; the sections below them give the details. Versions follow
 ### Security
 
 - A security fix for AI agent runs.
+- Releases are signed. The release workflow signs `checksums.txt` with the
+  project's Ed25519 key (`checksums.txt.sig`), from a GitHub environment
+  only `v*` tags may use, and stores build provenance for every archive.
+  `install.sh` installs only a release whose signature matches the key in
+  it and whose archive matches `checksums.txt`; SECURITY.md shows how to
+  check a release by hand.
 
 ## v0.0.1 - 2026-11-22
 

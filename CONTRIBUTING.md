@@ -54,3 +54,73 @@ CLA-Signed-By: <login> (#<number>, <YYYY-MM-DD>)
 
 Never delete the `cla-signatures` branch: it holds the signatures given to
 the old bot before 2026-11-23.
+
+## Make a release
+
+For maintainers. The [release workflow](.github/workflows/release.yml)
+runs on a tag `vX.Y.Z` that points at a commit on `main`. It runs every
+check of CI again, builds the archives for macOS and Linux (amd64 and
+arm64), signs `checksums.txt`, stores build provenance and publishes the
+release with the tag as its title. It stops before it publishes anything
+when a check fails, the tag is not on `main`, `CHANGELOG.md` has no section
+for the tag, or the signing key is missing (see the next section).
+
+1. In a pull request, rename `## Unreleased` in `CHANGELOG.md` to
+   `## vX.Y.Z - YYYY-MM-DD`; the release notes are that section. Merge it.
+2. Wait until CI on `main` is green for that merge commit.
+3. Tag that commit (its full SHA in place of `COMMIT`) and push the tag:
+
+   ```bash
+   git fetch origin && git tag -a vX.Y.Z -m vX.Y.Z COMMIT
+   git push origin vX.Y.Z
+   ```
+4. When the workflow is green, check the release as
+   [SECURITY.md](SECURITY.md#check-a-release) says, and install it with the
+   line in the README.
+
+## The release signing key
+
+For maintainers. [`install.sh`](install.sh) installs a release only when
+its `checksums.txt` is signed with a key whose public half is on the
+`KEYS="..."` line of `install.sh`. While that line is empty, `install.sh`
+installs nothing and says to build from source. The private half is the
+secret `RELEASE_SIGNING_KEY` of the GitHub environment `release`, which
+only `v*` tags may use; it is never a repository secret. The release
+workflow signs with it and writes `checksums.txt.sig`; it stops before it
+publishes anything when the secret is missing or its public key is not on
+the `KEYS` line.
+
+Set it up once, before the first tag, in a terminal in this repository (Go
+and `gh` installed, `gh auth login` done). The private key never appears on
+the screen, on a command line or in a file of the repository:
+
+1. Make the key. The private key goes into the file you name:
+
+   ```bash
+   go run ./scripts/releasesig new ~/cuwan-release.key
+   ```
+
+   It prints the public key (44 characters ending in `=`). Put it on the
+   `KEYS="..."` line of `install.sh` with a pull request, merged before the
+   tag.
+2. Make the environment `release`, usable only by `v*` tags:
+
+   ```bash
+   gh api -X PUT repos/sgnd/cuwan/environments/release -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/sgnd/cuwan/environments/release/deployment-branch-policies -f name='v*' -f type=tag
+   ```
+
+   Check it: `gh api repos/sgnd/cuwan/environments/release/deployment-branch-policies`
+   lists one policy, `v*` of type `tag`.
+3. Store the private key as the environment's secret, read from the file:
+
+   ```bash
+   gh secret set RELEASE_SIGNING_KEY --env release --repo sgnd/cuwan < ~/cuwan-release.key
+   ```
+4. Keep a copy of the key file in a password manager, then delete the file.
+   GitHub never shows the secret again. Without the key, no later release
+   can be signed with the key that `install.sh` holds.
+
+To change the key, make a new one, put both public keys on the `KEYS` line
+(a space between them) and both private keys in the secret (one per line)
+for one release, then remove the old ones.
