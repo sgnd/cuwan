@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -983,5 +984,51 @@ func TestDoctorNamesTheClockOffset(t *testing.T) {
 	fx, _ := clocks["fx"].(map[string]any)
 	if code != 0 || fx["offset_ms"] != float64(-10000) || !strings.Contains(fmt.Sprint(fx["text"]), "10s behind") {
 		t.Fatalf("%d %+v", code, e)
+	}
+}
+
+// A stop that cannot be saved on a spot bot that sold more than it bought
+// says nothing is sold back, and never calls the position "not closed".
+func TestStopNotSavedOnSpotWithANegativeNet(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a read-only folder")
+	}
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, book: true}
+	home := setup(t, fx)
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Update(func(s *store.State) error {
+		s.Exchanges["sx"] = store.Exchange{Name: "sx", Venue: "binance", Market: "spot", Secret: "k"}
+		s.Bots["g"] = store.Bot{Name: "g", Exchange: "sx", Symbol: "BTCUSDT", Lower: 90, Upper: 110, Levels: 5, OrderSize: 0.01}
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "halted", Orders: []store.Order{
+			{ClientOID: "sold", Side: "sell", Price: 100, Qty: 0.00044, Filled: 0.00044, Status: "filled", ExchangeID: "sold"},
+			{ClientOID: "rest", Side: "buy", Price: 95, Qty: 0.01, Status: "open", ExchangeID: "rest"},
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// the lock file exists from the run that halted, as it does on a real disk
+	if err := os.WriteFile(filepath.Join(home, "run-g.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(home, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+	code, msg, _ := stopOutput(t, e, true)
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code == 0 {
+		t.Fatalf("exit code 0: %q", msg)
+	}
+	if !strings.Contains(msg, "nothing to sell back") || strings.Contains(msg, "is not closed") {
+		t.Errorf("message %q", msg)
+	}
+	if n := countCalls(fx.calls, "place"); n != 0 {
+		t.Errorf("%d orders placed: the bot bought back by itself", n)
 	}
 }

@@ -79,8 +79,8 @@ cuwan run start btc-grid                  # asks you, then runs in the foregroun
 cuwan orders binance --symbol BTCUSDT     # the open orders, or "no open orders on BTCUSDT"
 ```
 
-On Binance, cuwan signs each request with the venue's time, read when it
-starts. A request the venue refuses because its time is off (code -1021) is
+On Binance, cuwan signs each request with the venue's time, read on its
+first signed request. A request the venue refuses because its time is off (code -1021) is
 sent once more after cuwan reads the venue's time again; nothing else is
 sent twice. `cuwan doctor` shows how far each exchange's clock is from this
 computer's.

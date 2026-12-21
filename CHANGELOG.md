@@ -28,7 +28,7 @@ its highlights; the sections below them give the details. Versions follow
 
 - Binance: a request the venue refused because the computer's clock was
   more than its 5-second window off (code -1021) failed. cuwan now reads
-  the venue's time when it starts, signs with it, and sends a request
+  the venue's time on its first signed request, signs with it, and sends a request
   refused for its time once more after reading the time again; nothing
   else is sent twice. `cuwan doctor` shows each exchange's clock offset.
 - `cuwan orders` printed nothing when there were no open orders; it now

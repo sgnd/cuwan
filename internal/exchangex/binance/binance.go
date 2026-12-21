@@ -599,7 +599,8 @@ func (d *Driver) send(ctx context.Context, base, method, path string, q url.Valu
 		if e.Code == codeNoSuchOrder || e.Code == codeUnknownOrder {
 			return false, fmt.Errorf("binance: %w", exchangex.ErrOrderNotFound)
 		}
-		return e.Code == codeTimestamp, d.clean(fmt.Errorf("binance: %s: %s", resp.Status, truncate(body)))
+		// only a refusal (4xx) for the time is sent again; a server error never is
+		return resp.StatusCode < 500 && e.Code == codeTimestamp, d.clean(fmt.Errorf("binance: %s: %s", resp.Status, truncate(body)))
 	}
 	if dest == nil {
 		return false, nil
