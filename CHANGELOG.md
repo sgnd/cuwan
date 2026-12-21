@@ -33,9 +33,9 @@ its highlights; the sections below them give the details. Versions follow
   written, and its alert says when the halt could not be stored. A bot
   name that differs from another bot's only in case is refused, as the two
   would share one lock on macOS.
-- `run stop` with a cuwan folder that cannot be written cancels every
-  order of the bot, also when one of them is still pending, and names the
-  orders it cancelled and those it did not. It says that the stop is not
+- `run stop` with a cuwan folder whose saves fail (a full disk, say)
+  cancels every order of the bot, also when one of them is still pending,
+  and names the orders it cancelled and those it did not. It says that the stop is not
   recorded and to check the exchange; `--flatten` then leaves the position
   open. Before, it could stop before it cancelled anything, or cancel every
   order and still say the bot was left as is.
