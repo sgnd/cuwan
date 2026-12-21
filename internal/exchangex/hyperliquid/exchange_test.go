@@ -374,6 +374,54 @@ func TestCancelGoesOutWhenItsNonceCannotBeSaved(t *testing.T) {
 	}
 }
 
+// After a cancel went out with a nonce that could not be saved, the saved
+// count is behind it. The next request, saved again, still gets a nonce
+// above every one this driver sent, so it never repeats the unsaved one.
+func TestNonceAfterAnUnsavedOneIsAboveIt(t *testing.T) {
+	v, d := newVenue(t)
+	v.reply = func(action map[string]any) any {
+		if action["type"] == "order" {
+			return map[string]any{"statuses": []any{map[string]any{"resting": map[string]any{"oid": 77}}}}
+		}
+		return map[string]any{"statuses": []any{"success"}}
+	}
+	book := &nonceBook{}
+	calls := 0
+	d.cfg.Nonce = func(key string, now uint64) (uint64, error) {
+		switch calls++; calls {
+		case 1:
+			return book.next(key, now+60_000) // saved a minute ahead of the clock
+		case 2:
+			return 0, errors.New("disk full")
+		}
+		return book.next(key, now)
+	}
+	if err := d.CancelOrder(context.Background(), "BTC", "1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CancelOrder(context.Background(), "BTC", "2", ""); err != nil {
+		t.Fatalf("cancel with an unsaved nonce: %v", err)
+	}
+	if _, err := d.PlaceOrder(context.Background(), exchangex.PlaceReq{Symbol: "BTC", Side: "buy", Price: 90, Qty: 0.5}); err != nil {
+		t.Fatal(err)
+	}
+	sent := sentNonces(v)
+	if len(sent) != 3 {
+		t.Fatalf("%d requests sent, want 3", len(sent))
+	}
+	for i := 1; i < len(sent); i++ {
+		for _, before := range sent[:i] {
+			if sent[i] <= before {
+				t.Fatalf("request %d used nonce %d, not above %d sent before it: %v", i+1, sent[i], before, sent)
+			}
+		}
+	}
+	sg, _ := newSigner(testKey)
+	if saved := book.last["hyperliquid-testnet-"+sg.addr]; saved != sent[2] {
+		t.Fatalf("the last request used %d, the saved count is %d", sent[2], saved)
+	}
+}
+
 // A halt on Hyperliquid with a cuwan folder that cannot be written after
 // its first save: live.CancelAll, through this driver, still cancels every
 // order of the bot, and says the cancels were not recorded.
