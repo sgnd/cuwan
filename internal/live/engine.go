@@ -48,8 +48,8 @@ const (
 	// over at least pendingGrace.
 	pendingMisses = 3
 	pendingGrace  = 2 * time.Minute
-	// eps is the size below which a position counts as flat.
-	eps = 1e-12
+	// Eps is the size below which a position counts as flat.
+	Eps = 1e-12
 )
 
 // now is the clock; tests replace it.
@@ -486,7 +486,7 @@ func covered(ctx context.Context, bot *store.Bot, ex exchangex.Exchange) (float6
 
 func closeNet(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
 	start := NetSize(rt)
-	if math.Abs(start) < eps {
+	if math.Abs(start) < Eps {
 		return nil
 	}
 	futures := bot.Futures
@@ -497,12 +497,12 @@ func closeNet(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *st
 	if err != nil {
 		return err
 	}
-	if before*start <= 0 || math.Abs(before)+eps < math.Abs(start) {
+	if before*start <= 0 || math.Abs(before)+Eps < math.Abs(start) {
 		return fmt.Errorf("venue holds %g on %s, which does not cover the bot's own size %g; close it by hand", before, bot.Symbol, start)
 	}
 	for attempt := 1; attempt <= closeAttempts; attempt++ {
 		net := NetSize(rt)
-		if math.Abs(net) < eps {
+		if math.Abs(net) < Eps {
 			break
 		}
 		t, err := ex.Ticker(ctx, bot.Symbol) // fresh price for every try
@@ -531,14 +531,14 @@ func closeNet(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *st
 			return err
 		}
 	}
-	if left := NetSize(rt); math.Abs(left) >= eps {
+	if left := NetSize(rt); math.Abs(left) >= Eps {
 		return fmt.Errorf("%g of %g still open after %d close tries; close it by hand", left, start, closeAttempts)
 	}
 	after, err := covered(ctx, bot, ex)
 	if err != nil {
 		return err
 	}
-	if math.Abs(before)-math.Abs(after)+eps < math.Abs(start) {
+	if math.Abs(before)-math.Abs(after)+Eps < math.Abs(start) {
 		return fmt.Errorf("venue went from %g to %g, not down by the bot's %g; check the venue", before, after, start)
 	}
 	return nil

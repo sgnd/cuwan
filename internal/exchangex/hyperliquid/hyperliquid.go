@@ -46,6 +46,12 @@ func Open(cfg exchangex.Config) (exchangex.Exchange, error) {
 	}, nil
 }
 
+// nonceAhead is how far past the venue's time a nonce may be: Hyperliquid
+// takes nonces within (T - 2 days, T + 1 day) of the block time T, see
+// "Nonces and API wallets" in its API documentation. The store keeps the
+// same limit (maxNonceAhead).
+const nonceAhead = 24 * 3600 * 1000 // ms
+
 // Driver talks to Hyperliquid.
 type Driver struct {
 	cfg     exchangex.Config
@@ -56,7 +62,9 @@ type Driver struct {
 	mu     sync.Mutex
 	assets map[string]int // coin -> index in meta.universe
 	sg     *signer
-	sent   uint64 // the highest nonce this driver sent
+
+	nonceMu sync.Mutex // held while a nonce is taken, so each one is above sent
+	sent    uint64     // the last nonce this driver sent
 }
 
 // wallet returns the signer for the secret key.
@@ -111,27 +119,41 @@ func (d *Driver) asset(ctx context.Context, coin string) (int, error) {
 // When it cannot be saved (the cuwan folder cannot be written), only a
 // cancel still goes out (cancel true), with the time in ms above every
 // nonce this driver sent; any other request is not sent. A halt then still
-// cancels the bot's orders. An unsaved nonce can repeat one that another
-// process used, or that a later request gets: the venue refuses a nonce it
-// has seen, so at worst that one request is refused and the caller reports
-// it, which fails safe.
+// cancels the bot's orders. The saved count is then behind that cancel, so
+// a saved nonce that is not above every nonce this driver sent is replaced
+// by one more, taken above them: this process never repeats a nonce. An
+// unsaved nonce can still repeat one that another process on the same
+// folder takes; the venue refuses a nonce it has seen, and the caller
+// reports that request as failed.
+//
+// That floor holds only up to the clock plus nonceAhead. A nonce past it
+// was taken with a clock that was wrong and the venue refused it, so once
+// the clock is right the nonces follow the clock again.
 func (d *Driver) nonce(sg *signer, cancel bool) (uint64, error) {
 	net := "mainnet"
 	if d.cfg.Testnet {
 		net = "testnet"
 	}
+	key := "hyperliquid-" + net + "-" + sg.addr
+	d.nonceMu.Lock()
+	defer d.nonceMu.Unlock()
 	now := uint64(time.Now().UnixMilli())
-	n, err := d.cfg.Nonce("hyperliquid-"+net+"-"+sg.addr, now)
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	floor := now
+	if d.sent+1 <= now+nonceAhead {
+		floor = max(now, d.sent+1)
+	}
+	n, err := d.cfg.Nonce(key, now)
+	if err == nil && n < floor {
+		n, err = d.cfg.Nonce(key, floor)
+	}
 	switch {
 	case err == nil:
 	case cancel:
-		n = max(now, d.sent+1)
+		n = floor
 	default:
 		return 0, fmt.Errorf("hyperliquid: save nonce: %w", err)
 	}
-	d.sent = max(d.sent, n)
+	d.sent = n
 	return n, nil
 }
 

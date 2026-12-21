@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 
@@ -370,6 +371,137 @@ func TestCancelGoesOutWhenItsNonceCannotBeSaved(t *testing.T) {
 	for i := 1; i < len(sent); i++ {
 		if sent[i] <= sent[i-1] {
 			t.Fatalf("nonce %d after %d: %v", sent[i], sent[i-1], sent)
+		}
+	}
+}
+
+// After a cancel went out with a nonce that could not be saved, the saved
+// count is behind it. The next request, saved again, still gets a nonce
+// above every one this driver sent, so it never repeats the unsaved one.
+func TestNonceAfterAnUnsavedOneIsAboveIt(t *testing.T) {
+	v, d := newVenue(t)
+	v.reply = func(action map[string]any) any {
+		if action["type"] == "order" {
+			return map[string]any{"statuses": []any{map[string]any{"resting": map[string]any{"oid": 77}}}}
+		}
+		return map[string]any{"statuses": []any{"success"}}
+	}
+	book := &nonceBook{}
+	calls := 0
+	d.cfg.Nonce = func(key string, now uint64) (uint64, error) {
+		switch calls++; calls {
+		case 1:
+			return book.next(key, now+60_000) // saved a minute ahead of the clock
+		case 2:
+			return 0, errors.New("disk full")
+		}
+		return book.next(key, now)
+	}
+	if err := d.CancelOrder(context.Background(), "BTC", "1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CancelOrder(context.Background(), "BTC", "2", ""); err != nil {
+		t.Fatalf("cancel with an unsaved nonce: %v", err)
+	}
+	if _, err := d.PlaceOrder(context.Background(), exchangex.PlaceReq{Symbol: "BTC", Side: "buy", Price: 90, Qty: 0.5}); err != nil {
+		t.Fatal(err)
+	}
+	sent := sentNonces(v)
+	if len(sent) != 3 {
+		t.Fatalf("%d requests sent, want 3", len(sent))
+	}
+	for i := 1; i < len(sent); i++ {
+		for _, before := range sent[:i] {
+			if sent[i] <= before {
+				t.Fatalf("request %d used nonce %d, not above %d sent before it: %v", i+1, sent[i], before, sent)
+			}
+		}
+	}
+	sg, _ := newSigner(testKey)
+	if saved := book.last["hyperliquid-testnet-"+sg.addr]; saved != sent[2] {
+		t.Fatalf("the last request used %d, the saved count is %d", sent[2], saved)
+	}
+}
+
+// Requests of one driver from several goroutines never share a nonce, also
+// when the saved count hands back a nonce this driver already sent (here it
+// hands back what it is asked for, so the driver must raise it). Run it
+// with -race: the highest nonce sent is shared state.
+func TestNonceFromSeveralGoroutinesIsUnique(t *testing.T) {
+	_, d := newVenue(t)
+	d.cfg.Nonce = func(_ string, now uint64) (uint64, error) { return now, nil }
+	sg, err := d.wallet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers, each = 8, 200
+	got := make([][]uint64, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range each {
+				n, err := d.nonce(sg, false)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				got[w] = append(got[w], n)
+			}
+		}()
+	}
+	wg.Wait()
+	seen := map[uint64]bool{}
+	for w, ns := range got {
+		for i, n := range ns {
+			if seen[n] {
+				t.Fatalf("nonce %d handed out twice", n)
+			}
+			seen[n] = true
+			if i > 0 && n <= ns[i-1] {
+				t.Fatalf("goroutine %d got %d after %d", w, n, ns[i-1])
+			}
+		}
+	}
+	if len(seen) != workers*each {
+		t.Fatalf("%d nonces, want %d", len(seen), workers*each)
+	}
+}
+
+// A nonce taken while the clock was more than a day fast is outside the
+// venue's window once the clock is right again. The driver does not keep
+// later nonces above it: they follow the clock again, saved or not.
+func TestNonceFollowsTheClockAfterAFarAheadOne(t *testing.T) {
+	_, d := newVenue(t)
+	sg, err := d.wallet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const day = 24 * 3600 * 1000
+	fast, full := true, false
+	d.cfg.Nonce = func(_ string, now uint64) (uint64, error) {
+		switch {
+		case fast:
+			return now + 2*day, nil // taken with a clock two days fast
+		case full:
+			return 0, errors.New("disk full")
+		}
+		return now, nil // the store's answer: a saved nonce that far ahead gives way to the clock
+	}
+	if _, err := d.nonce(sg, false); err != nil {
+		t.Fatal(err)
+	}
+	fast = false
+	for _, cancel := range []bool{false, true} {
+		full = cancel // a cancel goes out also when its nonce cannot be saved
+		before := uint64(time.Now().UnixMilli())
+		n, err := d.nonce(sg, cancel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > before+day {
+			t.Fatalf("cancel %v: nonce %d is more than a day past the clock %d", cancel, n, before)
 		}
 	}
 }

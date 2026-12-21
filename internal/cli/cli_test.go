@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -39,6 +40,9 @@ type fakeEx struct {
 	onPlace  func(n int)   // called after the venue took the nth order
 	hang     chan struct{} // when set, a cancel waits for its context or for hang to close
 	badReads int           // this many order status reads fail first
+	refuse   string        // the venue refuses to cancel the order with this client order ID
+	gone     string        // the venue no longer finds the order with this client order ID
+	done     string        // the order with this client order ID filled
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -77,7 +81,7 @@ func (f *fakeEx) OpenOrders(context.Context, string) ([]exchangex.Order, error) 
 }
 func (f *fakeEx) filled(cid string) bool {
 	r := f.orders[cid]
-	return (f.fillBuys && r.Side == "buy") || (r.IOC && r.ReduceOnly)
+	return (f.fillBuys && r.Side == "buy") || (r.IOC && r.ReduceOnly) || (cid != "" && cid == f.done)
 }
 func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.Order, error) {
 	f.note("place")
@@ -109,6 +113,9 @@ func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 			return errors.New("fake: the venue never answered")
 		}
 	}
+	if cid != "" && cid == f.refuse {
+		return errors.New("fake: the venue refused the cancel")
+	}
 	if f.canceled == nil {
 		f.canceled = map[string]bool{}
 	}
@@ -119,6 +126,9 @@ func (f *fakeEx) OrderStatus(_ context.Context, _, id, cid string) (exchangex.Or
 	if f.badReads > 0 {
 		f.badReads--
 		return exchangex.Order{}, errors.New("fake: the venue did not answer")
+	}
+	if cid != "" && cid == f.gone {
+		return exchangex.Order{}, fmt.Errorf("fake: %w", exchangex.ErrOrderNotFound)
 	}
 	if f.filled(cid) {
 		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled", Filled: f.orders[cid].Qty}, nil

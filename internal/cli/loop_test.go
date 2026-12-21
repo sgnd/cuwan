@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -583,4 +584,166 @@ func TestRunStartRefusesWhenItCannotWriteItsProcessID(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// stopOutput runs `run stop` on env e and returns its exit code, its error
+// and the alert it wrote.
+func stopOutput(t *testing.T, e *env, flatten bool) (code int, msg, alert string) {
+	t.Helper()
+	or, ow, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	er, ew, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = ow, ew
+	code = stop(e, "g", flatten)
+	os.Stdout, os.Stderr = stdout, stderr
+	_ = ow.Close()
+	_ = ew.Close()
+	said, _ := io.ReadAll(or)
+	warned, _ := io.ReadAll(er)
+	var env struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(said, &env); err != nil {
+		t.Fatalf("not a JSON envelope: %q", said)
+	}
+	return code, env.Error, string(warned)
+}
+
+// segment returns the part of msg after label, up to the next "; ".
+func segment(msg, label string) string {
+	_, after, ok := strings.Cut(msg, label)
+	if !ok {
+		return ""
+	}
+	part, _, _ := strings.Cut(after, "; ")
+	return part
+}
+
+// With a cuwan folder that cannot be written, `run stop` still cancels
+// every order of the bot, also when one of them is pending (placed, its
+// answer not yet stored). It cannot record the cancels or the stop, and
+// says which orders it cancelled, which it did not, and to check the
+// exchange. With --flatten it does not close the position: a close order
+// is recorded before it is sent.
+func TestRunStopWithAFolderThatCannotBeWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	for _, c := range []struct {
+		name                                   string
+		pending, flatten, refuse, gone, filled bool
+	}{
+		{name: "cancel"},
+		{name: "cancel with a pending order", pending: true},
+		{name: "cancel with a refused cancel", refuse: true},
+		{name: "cancel with an order the venue no longer finds", gone: true},
+		{name: "cancel with an order that filled", filled: true},
+		{name: "flatten", flatten: true},
+		{name: "flatten with a pending order", pending: true, flatten: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true, fillBuys: c.flatten}
+			home := setup(t, fx)
+			asPerson(t, "y")
+			if code, env := call(t, "run", "start", "g"); code != 0 {
+				t.Fatalf("start: %+v", env)
+			}
+			e, err := newEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.pending {
+				if err := e.st.Update(func(s *store.State) error {
+					rt := s.Runtimes["g"]
+					last := len(rt.Orders) - 1
+					rt.Orders[last].Status, rt.Orders[last].ExchangeID = "pending", ""
+					s.Runtimes["g"] = rt
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var onBook []string
+			for _, o := range savedRuntime(t).Orders {
+				if o.Status == "open" || o.Status == "pending" {
+					onBook = append(onBook, o.ClientOID)
+				}
+			}
+			if c.refuse {
+				fx.refuse = onBook[0]
+			}
+			if c.gone {
+				fx.gone = onBook[0]
+			}
+			if c.filled {
+				fx.done = onBook[0]
+			}
+			fx.calls = nil
+			if err := os.Chmod(home, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+			code, msg, alert := stopOutput(t, e, c.flatten)
+			if err := os.Chmod(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if code == 0 {
+				t.Fatalf("exit code 0: %q", msg)
+			}
+			if n := countCalls(fx.calls, "cancel"); n < len(onBook) {
+				t.Errorf("cancels %d, want every one of the %d orders on the book: %v", n, len(onBook), fx.calls)
+			}
+			cancelled, left := segment(msg, "cancelled on the exchange: "), segment(msg, "not cancelled: ")
+			notFound, filled := segment(msg, "not found on the exchange (already gone, or never placed): "), segment(msg, "filled before its cancel: ")
+			for _, cid := range onBook {
+				switch {
+				case cid == fx.gone:
+					if !strings.Contains(notFound, cid) || strings.Contains(cancelled, cid) {
+						t.Errorf("%s, which the venue no longer finds, is not named as not found: %q", cid, msg)
+					}
+				case cid == fx.done:
+					if !strings.Contains(filled, cid) || strings.Contains(cancelled, cid) {
+						t.Errorf("%s, which filled, is not named as filled: %q", cid, msg)
+					}
+				case cid == fx.refuse:
+					if fx.canceled[cid] || !strings.Contains(left, cid) || !strings.Contains(left, "refused the cancel") || strings.Contains(cancelled, cid) {
+						t.Errorf("refused %s: cancelled %v, error %q", cid, fx.canceled[cid], msg)
+					}
+				case !fx.canceled[cid]:
+					t.Errorf("%s is still on the book", cid)
+				case !strings.Contains(cancelled, cid):
+					t.Errorf("the error does not name %s as cancelled: %q", cid, msg)
+				}
+			}
+			if !c.refuse && strings.Contains(msg, "not cancelled") {
+				t.Errorf("every order was cancelled, the error says otherwise: %q", msg)
+			}
+			says := []string{"could not record this stop", "permission denied", "may still show the bot running", "on the exchange"}
+			if c.flatten {
+				says = append(says, "position of 0.02 is not closed", "records a close order before it sends it")
+				if fx.closes != 0 {
+					t.Errorf("%d closes sent with nothing to record them", fx.closes)
+				}
+			}
+			for _, text := range []string{msg, alert} {
+				for _, say := range says {
+					if !strings.Contains(text, say) {
+						t.Errorf("%q does not say %q", text, say)
+					}
+				}
+				if strings.Contains(text, "left as is") {
+					t.Errorf("%q says the bot was left as is", text)
+				}
+			}
+			if rt := savedRuntime(t); rt.Status != "running" {
+				t.Errorf("status %q: the folder could not be written, so it cannot have changed", rt.Status)
+			}
+		})
+	}
 }
