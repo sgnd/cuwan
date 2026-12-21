@@ -23,7 +23,7 @@ REPO="sgnd/cuwan"
 # the line is empty, this script installs nothing (there is nothing to
 # check a release with) and says so, and the release workflow stops before
 # it publishes a release.
-KEYS=""
+KEYS="4Dsz1chn+MTHddh1Lvz3n/LmlIoda69Po+HxHB12fKE="
 
 source_hint="To use cuwan now, build it from source:
   git clone https://github.com/$REPO.git && cd cuwan && make build && ./bin/cuwan version"
