@@ -143,8 +143,8 @@ lists every way a loop ends and what each leaves on the exchange.
   new order, then cancel its orders there; a futures position stays open
   until you close it there. Stop `cuwan` at the Mac later: with its key
   turned off, it cannot cancel anything itself.
-- An exchange says where it trades: `--live` or `--testnet`. A futures
-  exchange needs `--leverage`, a whole number from 1 to 20.
+- An exchange says where it trades: `--live` or `--testnet`. A bot on a
+  futures exchange needs `bot add --leverage`, a whole number from 1 to 20.
 - cuwan refuses a key that can withdraw or transfer funds.
 - Leverage is capped at 20x.
 - The preventive close reads the venue's mark price and fires before the
