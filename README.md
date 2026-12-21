@@ -83,8 +83,10 @@ run by client order ID. When the price leaves the range, `--on-exit pause`
   same user can give that yes and can read the store key, so run agents
   as another user or in a container when that matters.
 - The window is shown at the Mac's own screen only. Over SSH there is no
-  yes, also for `run stop`. To stop a bot from afar, cancel its orders on
-  the exchange's own site or app, and stop `cuwan` at the Mac later.
+  yes, also for `run stop`. To stop a bot from afar, first turn off or
+  delete its API key on the exchange's own site or app, so it can place no
+  new order, then cancel its orders there; a futures position stays open
+  until you close it there. Stop `cuwan` at the Mac later.
   Stopping `cuwan` alone leaves its orders on the exchange.
 - An exchange says where it trades: `--live` or `--testnet`. A futures
   exchange needs `--leverage`, a whole number from 1 to 20.
