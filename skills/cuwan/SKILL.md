@@ -14,6 +14,10 @@ cuwan guide
 cuwan schema
 ```
 
+With `CUWAN_AGENT=1` cuwan emits JSON, never asks, and the audit log marks
+the command as an agent's. Output that is not a terminal is JSON too, but
+is not marked.
+
 ## Secrets
 
 ```bash
@@ -53,7 +57,7 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 - `cuwan bot list`: list bots
 - `cuwan bot rm`: remove a stopped bot (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan bot show`: show one bot
-- `cuwan doctor`: check the cuwan folder and the key store
+- `cuwan doctor`: check the cuwan folder, the key store and each exchange's clock
 - `cuwan exchange add`: add a venue account with `--live` or `--testnet` (Hyperliquid runs on testnet only)
 - `cuwan exchange list`: list venue accounts
 - `cuwan exchange test`: check that a key can trade and cannot withdraw

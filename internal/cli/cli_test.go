@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,7 @@ type fakeEx struct {
 	refuse   string        // the venue refuses to cancel the order with this client order ID
 	gone     string        // the venue no longer finds the order with this client order ID
 	done     string        // the order with this client order ID filled
+	clock    time.Duration // the venue's clock minus this computer's
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -149,6 +151,7 @@ func (f *fakeEx) SetLeverage(_ context.Context, _ string, lev float64) error {
 func (f *fakeEx) Permissions(context.Context) (exchangex.Permissions, error) {
 	return f.perms, f.permsErr
 }
+func (f *fakeEx) ClockOffset(context.Context) (time.Duration, error) { return f.clock, nil }
 
 // setup gives each test its own home, a fixed key, a fake venue and a bot.
 func setup(t *testing.T, fx *fakeEx) string {
@@ -182,11 +185,11 @@ func setup(t *testing.T, fx *fakeEx) string {
 // window on macOS, typed at the terminal elsewhere.
 func asPerson(t *testing.T, answer string) {
 	t.Helper()
-	prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
-	isAgent = func() bool { return false }
+	prevScripted, prevTTY, prevWindow := scripted, openTTY, askInWindow
+	scripted = func() bool { return false }
 	openTTY = func() (io.ReadWriteCloser, error) { return &fakeTTY{in: strings.NewReader(answer + "\n")}, nil }
 	askInWindow = func(string, string) (bool, error) { return answer == "y", nil }
-	t.Cleanup(func() { isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow })
+	t.Cleanup(func() { scripted, openTTY, askInWindow = prevScripted, prevTTY, prevWindow })
 }
 
 // onOS runs the test as if on the given system.
@@ -579,12 +582,12 @@ func TestTerminalAgentCannotGiveTheYesOnMac(t *testing.T) {
 		t.Setenv("CUWAN_AGENT", "")
 		tty := &fakeTTY{in: strings.NewReader("y\n")}
 		var question string
-		prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
-		isAgent = func() bool { return false }
+		prevScripted, prevTTY, prevWindow := scripted, openTTY, askInWindow
+		scripted = func() bool { return false }
 		openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
 		askInWindow = func(q, _ string) (bool, error) { question = q; return false, nil }
 		code, env := call(t, a...)
-		isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow
+		scripted, openTTY, askInWindow = prevScripted, prevTTY, prevWindow
 		if code == 0 {
 			t.Errorf("%v: a yes typed at the terminal was taken: %+v", a, env)
 		}
@@ -605,11 +608,11 @@ func TestLinuxAsksAtTheTerminal(t *testing.T) {
 		unchanged := setupGuarded(t, &fakeEx{perms: exchangex.Permissions{CanTrade: true}})
 		onOS(t, "linux")
 		tty := &fakeTTY{in: strings.NewReader("")}
-		prevAgent, prevTTY := isAgent, openTTY
-		isAgent = func() bool { return false }
+		prevScripted, prevTTY := scripted, openTTY
+		scripted = func() bool { return false }
 		openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
 		code, env := call(t, a...)
-		isAgent, openTTY = prevAgent, prevTTY
+		scripted, openTTY = prevScripted, prevTTY
 		if code == 0 || !strings.Contains(tty.out.String(), `"`+a[2]+`"`) {
 			t.Errorf("%v: %d %+v, question %q", a, code, env, tty.out.String())
 		}
@@ -632,10 +635,10 @@ func TestQuestionQuotesNames(t *testing.T) {
 		return nil
 	})
 	tty := &fakeTTY{in: strings.NewReader("n\n")}
-	prevAgent, prevTTY := isAgent, openTTY
-	isAgent = func() bool { return false }
+	prevScripted, prevTTY := scripted, openTTY
+	scripted = func() bool { return false }
 	openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
-	t.Cleanup(func() { isAgent, openTTY = prevAgent, prevTTY })
+	t.Cleanup(func() { scripted, openTTY = prevScripted, prevTTY })
 	_, _ = call(t, "run", "start", odd)
 	if q := tty.out.String(); !strings.Contains(q, `"g\n\nOnly a test`) || strings.Contains(q, "\n\n") {
 		t.Fatalf("question %q", q)
@@ -649,11 +652,11 @@ func TestYesFlagIsGone(t *testing.T) {
 		unchanged := setupGuarded(t, &fakeEx{perms: exchangex.Permissions{CanTrade: true}})
 		t.Setenv("CUWAN_AGENT", "")
 		tty := &fakeTTY{in: strings.NewReader("")}
-		prevAgent, prevTTY := isAgent, openTTY
-		isAgent = func() bool { return false }
+		prevScripted, prevTTY := scripted, openTTY
+		scripted = func() bool { return false }
 		openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
 		code, env := call(t, append(append([]string{}, a...), "--yes")...)
-		isAgent, openTTY = prevAgent, prevTTY
+		scripted, openTTY = prevScripted, prevTTY
 		if code != 2 || !strings.Contains(env.Error, "--yes") {
 			t.Errorf("%v --yes: %d %+v, want a usage error", a, code, env)
 		}
@@ -668,11 +671,11 @@ func TestNoTerminalNoYes(t *testing.T) {
 		fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 		setup(t, fx)
 		onOS(t, system)
-		prevAgent, prevTTY := isAgent, openTTY
-		isAgent = func() bool { return false }
+		prevScripted, prevTTY := scripted, openTTY
+		scripted = func() bool { return false }
 		openTTY = func() (io.ReadWriteCloser, error) { return nil, errors.New("no tty") }
 		code, e := callIn(t, "y\n", "run", "start", "g")
-		isAgent, openTTY = prevAgent, prevTTY
+		scripted, openTTY = prevScripted, prevTTY
 		if code == 0 || len(fx.calls) != 0 {
 			t.Fatalf("%s: a yes on stdin started a live bot: %+v %v", system, e, fx.calls)
 		}
@@ -696,11 +699,11 @@ func TestStartQuestionNamesLeverageAndSize(t *testing.T) {
 	setup(t, fx)
 	tty := &fakeTTY{in: strings.NewReader("n\n")}
 	var window, label string
-	prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
-	isAgent = func() bool { return false }
+	prevScripted, prevTTY, prevWindow := scripted, openTTY, askInWindow
+	scripted = func() bool { return false }
 	openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
 	askInWindow = func(q, yes string) (bool, error) { window, label = q, yes; return false, nil }
-	t.Cleanup(func() { isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow })
+	t.Cleanup(func() { scripted, openTTY, askInWindow = prevScripted, prevTTY, prevWindow })
 	onOS(t, "linux")
 	_, _ = call(t, "run", "start", "g")
 	onOS(t, "darwin")
@@ -872,5 +875,160 @@ func TestBotNamesThatDifferOnlyInCase(t *testing.T) {
 		if code, e := call(t, "run", "start", name); code == 0 || !strings.Contains(e.Error, "differ only in case") || len(fx.calls) != 0 {
 			t.Errorf("run start %s: %d %+v %v", name, code, e, fx.calls)
 		}
+	}
+}
+
+// `orders` with no open orders says so in text; JSON stays an empty list.
+func TestOrdersWithNoneOpen(t *testing.T) {
+	setup(t, &fakeEx{})
+	if code, e := call(t, "orders", "fx"); code != 0 || e.Data == nil || len(e.Data.([]any)) != 0 {
+		t.Fatalf("JSON: %d %+v", code, e)
+	}
+	if got := ordersText(nil, ""); got != "no open orders" {
+		t.Errorf("text %q", got)
+	}
+	if got := ordersText(nil, "BTCUSDT"); got != "no open orders on BTCUSDT" {
+		t.Errorf("text with a symbol %q", got)
+	}
+}
+
+// A person whose cuwan output is not a terminal (a tool that hands cuwan a
+// secret, a pipe) is not marked as an agent in the audit log: only
+// CUWAN_AGENT says that. The output is still JSON, and a guarded command
+// still refuses before any question, as for an agent.
+func TestAuditMarksAnAgentOnlyByItsFlag(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+	setup(t, fx)
+	lastAgent := func() any {
+		t.Helper()
+		_, e := call(t, "audit")
+		list, _ := e.Data.([]any)
+		if len(list) == 0 {
+			t.Fatal("no audit entries")
+		}
+		rec, _ := list[len(list)-1].(map[string]any)["data"].(map[string]any)
+		if rec["command"] != "secret.set" {
+			t.Fatalf("last entry %v", rec)
+		}
+		return rec["agent"]
+	}
+	for _, c := range []struct {
+		flag  string
+		agent bool
+	}{{"", false}, {"1", true}} {
+		t.Setenv("CUWAN_AGENT", c.flag)
+		code, e := callIn(t, "v\n", "secret", "set", "x")
+		if code != 0 || !e.OK {
+			t.Fatalf("CUWAN_AGENT=%q: %d %+v", c.flag, code, e)
+		}
+		if got := lastAgent(); got != c.agent {
+			t.Errorf("CUWAN_AGENT=%q: the audit says agent %v, want %v", c.flag, got, c.agent)
+		}
+	}
+	t.Setenv("CUWAN_AGENT", "")
+	asked := false
+	prevWindow, prevTTY := askInWindow, openTTY
+	askInWindow = func(string, string) (bool, error) { asked = true; return true, nil }
+	openTTY = func() (io.ReadWriteCloser, error) { asked = true; return &fakeTTY{in: strings.NewReader("y\n")}, nil }
+	t.Cleanup(func() { askInWindow, openTTY = prevWindow, prevTTY })
+	if code, e := call(t, "run", "start", "g"); code == 0 || !strings.Contains(e.Error, "NEEDS_PERSON") || asked || len(fx.calls) != 0 {
+		t.Fatalf("run start with output that is not a terminal: %d %+v asked %v calls %v", code, e, asked, fx.calls)
+	}
+}
+
+// run stop --flatten on a spot bot that sold more than it bought: there is
+// nothing to sell back, and the bot never buys back by itself. The stop
+// cancels the bot's orders, marks it stopped and says how much it sold.
+func TestRunStopFlattenOnSpotWithANegativeNet(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Update(func(s *store.State) error {
+		s.Exchanges["sx"] = store.Exchange{Name: "sx", Venue: "binance", Market: "spot", Secret: "k"}
+		s.Bots["s"] = store.Bot{Name: "s", Exchange: "sx", Symbol: "BTCUSDT", Lower: 90, Upper: 110, Levels: 5, OrderSize: 0.01}
+		s.Runtimes["s"] = store.Runtime{Bot: "s", Status: "halted", Orders: []store.Order{
+			{ClientOID: "sold", Side: "sell", Price: 100, Qty: 0.00044, Filled: 0.00044, Status: "filled", ExchangeID: "sold"},
+			{ClientOID: "rest", Side: "buy", Price: 95, Qty: 0.01, Status: "open", ExchangeID: "rest"},
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, env := call(t, "run", "stop", "s", "--flatten")
+	if code != 0 {
+		t.Fatalf("%d %+v", code, env)
+	}
+	if !fx.canceled["rest"] {
+		t.Errorf("the bot's open order was not cancelled: %v", fx.calls)
+	}
+	if n := countCalls(fx.calls, "place"); n != 0 {
+		t.Errorf("%d orders placed: the bot bought back by itself", n)
+	}
+	if note, _ := data(env)["note"].(string); !strings.Contains(note, "nothing to sell back") || !strings.Contains(note, "0.00044") {
+		t.Errorf("note %q", note)
+	}
+	if _, st := call(t, "run", "status", "s"); data(st)["status"] != "stopped" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// doctor names how far each exchange's clock is from this computer's.
+func TestDoctorNamesTheClockOffset(t *testing.T) {
+	setup(t, &fakeEx{clock: -10 * time.Second})
+	code, e := call(t, "doctor")
+	clocks, _ := data(e)["clocks"].(map[string]any)
+	fx, _ := clocks["fx"].(map[string]any)
+	if code != 0 || fx["offset_ms"] != float64(-10000) || !strings.Contains(fmt.Sprint(fx["text"]), "10s behind") {
+		t.Fatalf("%d %+v", code, e)
+	}
+}
+
+// A stop that cannot be saved on a spot bot that sold more than it bought
+// says nothing is sold back, and never calls the position "not closed".
+func TestStopNotSavedOnSpotWithANegativeNet(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a read-only folder")
+	}
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, book: true}
+	home := setup(t, fx)
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Update(func(s *store.State) error {
+		s.Exchanges["sx"] = store.Exchange{Name: "sx", Venue: "binance", Market: "spot", Secret: "k"}
+		s.Bots["g"] = store.Bot{Name: "g", Exchange: "sx", Symbol: "BTCUSDT", Lower: 90, Upper: 110, Levels: 5, OrderSize: 0.01}
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "halted", Orders: []store.Order{
+			{ClientOID: "sold", Side: "sell", Price: 100, Qty: 0.00044, Filled: 0.00044, Status: "filled", ExchangeID: "sold"},
+			{ClientOID: "rest", Side: "buy", Price: 95, Qty: 0.01, Status: "open", ExchangeID: "rest"},
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// the lock file exists from the run that halted, as it does on a real disk
+	if err := os.WriteFile(filepath.Join(home, "run-g.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(home, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+	code, msg, _ := stopOutput(t, e, true)
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code == 0 {
+		t.Fatalf("exit code 0: %q", msg)
+	}
+	if !strings.Contains(msg, "nothing to sell back") || strings.Contains(msg, "is not closed") {
+		t.Errorf("message %q", msg)
+	}
+	if n := countCalls(fx.calls, "place"); n != 0 {
+		t.Errorf("%d orders placed: the bot bought back by itself", n)
 	}
 }

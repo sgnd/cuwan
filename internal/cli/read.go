@@ -38,12 +38,23 @@ func readVenue(cmd string, args []string, call func(ctx context.Context, d excha
 func cmdOrders(args []string) int {
 	return readVenue("orders", args, func(ctx context.Context, d exchangex.Exchange, sym string) (any, string, error) {
 		list, err := d.OpenOrders(ctx, sym)
-		var lines []string
-		for _, o := range list {
-			lines = append(lines, fmt.Sprintf("%s %s %g @ %g filled %g", o.Symbol, o.Side, o.Qty, o.Price, o.Filled))
-		}
-		return nonNil(list), strings.Join(lines, "\n"), err
+		return nonNil(list), ordersText(list, sym), err
 	})
+}
+
+// ordersText is one line per open order, or says there is none.
+func ordersText(list []exchangex.Order, sym string) string {
+	if len(list) == 0 {
+		if sym != "" {
+			return "no open orders on " + sym
+		}
+		return "no open orders"
+	}
+	var lines []string
+	for _, o := range list {
+		lines = append(lines, fmt.Sprintf("%s %s %g @ %g filled %g", o.Symbol, o.Side, o.Qty, o.Price, o.Filled))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func cmdPositions(args []string) int {

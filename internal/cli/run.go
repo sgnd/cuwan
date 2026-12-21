@@ -399,7 +399,13 @@ func stop(e *env, name string, flatten bool) int {
 	if err := e.audit("run.stop", map[string]any{"bot": name, "flatten": flatten}); err != nil {
 		return out.Fail("run.stop", err, 1)
 	}
-	out.Print(os.Stdout, "run.stop", map[string]any{"name": name, "flatten": flatten, "net": live.NetSize(&rt)}, "stopped "+name)
+	res := map[string]any{"name": name, "flatten": flatten, "net": live.NetSize(&rt)}
+	text := "stopped " + name
+	if note := live.SoldNote(&bot, &rt); flatten && note != "" {
+		res["note"] = note
+		text += "; " + note
+	}
+	out.Print(os.Stdout, "run.stop", res, text)
 	return 0
 }
 
@@ -469,7 +475,9 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 	if len(left) > 0 {
 		parts[len(parts)-1] += why
 	}
-	if net := live.NetSize(rt); flatten && math.Abs(net) >= live.Eps {
+	if note := live.SoldNote(bot, rt); flatten && note != "" {
+		parts = append(parts, note) // spot, sold more than it bought: nothing to close, cuwan never buys back
+	} else if net := live.NetSize(rt); flatten && math.Abs(net) >= live.Eps {
 		parts = append(parts, fmt.Sprintf("the bot's own position of %g is not closed: cuwan records a close order before it sends it, so close it on the exchange", net))
 	}
 	parts = append(parts,

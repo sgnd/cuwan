@@ -50,8 +50,11 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
 
 - `run start`, `run stop`, `bot rm` and `secret rm` need a person's yes,
   asked every time (`confirm` in `internal/cli/cli.go`). No flag skips it.
-- An agent that says it is one (`CUWAN_AGENT=1`, or output that is not a
-  terminal) gets NEEDS_PERSON with the command before any question.
+- An agent that says it is one (`CUWAN_AGENT=1`) and a script (output that
+  is not a terminal) get NEEDS_PERSON with the command before any question
+  (`scripted`, `out.JSON`). The audit log's `agent` field reads
+  `CUWAN_AGENT` alone (`out.Agent`): a person's command run inside a tool
+  that reads its output is not an agent's.
 - A terminal cannot tell a person from an agent that drives one. On macOS
   the yes is given in a window (`osascript`, `internal/cli/window.go`), which
   such an agent cannot answer; without a window (SSH) there is no yes, and

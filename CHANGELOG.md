@@ -26,6 +26,24 @@ its highlights; the sections below them give the details. Versions follow
 
 ### Fixed
 
+- Binance: a request the venue refused because the computer's clock was
+  more than its 5-second window off (code -1021) failed. cuwan now reads
+  the venue's time on its first signed request, signs with it, and sends a request
+  refused for its time once more after reading the time again; nothing
+  else is sent twice. `cuwan doctor` shows each exchange's clock offset.
+- `cuwan orders` printed nothing when there were no open orders; it now
+  says "no open orders" (with the symbol when one was given). JSON stays
+  an empty list.
+- The audit log marked a person's command as an agent's when cuwan's
+  output was not a terminal, for example inside a tool that hands cuwan a
+  secret. Only `CUWAN_AGENT` marks a command as an agent's now; output
+  that is not a terminal still gets JSON and no question.
+- `run stop --flatten` on a spot bot that sold more than it bought refused
+  the whole stop and left the bot halted. It now cancels the bot's orders,
+  marks it stopped and says how much the bot sold; it never buys back by
+  itself. Every other stop that flattens such a bot (take-profit,
+  stop-loss, a range exit) does the same and says so.
+
 - `run stop` reaches a bot while `run start` still places its grid or
   resumes it. A resume that fails, or an audit entry that cannot be
   written once orders are on the exchange, now halts the bot as a signal

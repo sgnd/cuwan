@@ -59,8 +59,9 @@ time. No flag skips the question.
 | A program that runs as you | can run its own build of cuwan, which does not ask. Then the keychain window is the only stop. Every cuwan command that opens the store reads the key, and its keychain window looks the same for each, so allow it only for a command you started yourself. | can give the yes and can read the store key (see the table above). Run agents as another user, or in a container without your session bus, when that matters. |
 | No window or no terminal | Nothing is done. Over SSH the answer is NEEDS_PERSON. If the window cannot be shown, cuwan says so, apart from a person's no. | Nothing is done. |
 
-An agent that sets `CUWAN_AGENT=1`, or whose output is not a terminal, gets
-NEEDS_PERSON with the command before any question is asked.
+An agent that sets `CUWAN_AGENT=1`, and any program whose cuwan output is
+not a terminal, gets NEEDS_PERSON with the command before any question is
+asked. The audit log marks a command as an agent's only by `CUWAN_AGENT`.
 
 ## What ends a live loop
 

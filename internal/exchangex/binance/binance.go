@@ -61,6 +61,10 @@ const codeNoSuchOrder = -2013
 // codeUnknownOrder is Binance's "Unknown order sent." (cancel of a missing order).
 const codeUnknownOrder = -2011
 
+// codeTimestamp is Binance's "Timestamp for this request is outside of the
+// recvWindow.": the venue refused the request before it acted on it.
+const codeTimestamp = -1021
+
 // Driver talks to Binance REST.
 type Driver struct {
 	cfg    exchangex.Config
@@ -72,6 +76,10 @@ type Driver struct {
 
 	rulesMu sync.Mutex
 	rules   map[string]exchangex.SymbolRules
+
+	clockMu sync.Mutex
+	offset  time.Duration // the venue's clock minus this computer's
+	clocked bool          // the venue's time was read (or tried) once
 }
 
 func (d *Driver) Name() string   { return "binance" }
@@ -492,10 +500,55 @@ func (d *Driver) getPublic(ctx context.Context, path string, q url.Values, dest 
 	return json.Unmarshal(body, dest)
 }
 
+// ClockOffset reads the venue's time and keeps how far it is from this
+// computer's clock; signed requests use it from then on.
+func (d *Driver) ClockOffset(ctx context.Context) (time.Duration, error) {
+	path := "/api/v3/time"
+	if d.market == exchangex.MarketUSDM {
+		path = "/fapi/v1/time"
+	}
+	var raw struct {
+		ServerTime int64 `json:"serverTime"`
+	}
+	sent := time.Now()
+	if err := d.getPublic(ctx, path, nil, &raw); err != nil {
+		return 0, err
+	}
+	if raw.ServerTime <= 0 {
+		return 0, fmt.Errorf("binance: no time in the venue's answer")
+	}
+	// The venue read its clock about halfway through the round trip.
+	off := time.UnixMilli(raw.ServerTime).Sub(sent.Add(time.Since(sent) / 2))
+	d.clockMu.Lock()
+	d.offset, d.clocked = off, true
+	d.clockMu.Unlock()
+	return off, nil
+}
+
+// now is the venue's time as this driver knows it. The first call reads it
+// from the venue; when that fails, this computer's clock is used until a
+// request is refused for its time.
+func (d *Driver) now(ctx context.Context) time.Time {
+	d.clockMu.Lock()
+	off, clocked := d.offset, d.clocked
+	d.clocked = true
+	d.clockMu.Unlock()
+	if !clocked {
+		if o, err := d.ClockOffset(ctx); err == nil {
+			off = o
+		}
+	}
+	return time.Now().Add(off)
+}
+
 func (d *Driver) signed(ctx context.Context, method, path string, q url.Values, dest any) error {
 	return d.signedAt(ctx, d.base, method, path, q, dest)
 }
 
+// signedAt sends a signed request. A request the venue refuses for its
+// time (codeTimestamp) was not acted on, so it is sent once more after the
+// venue's time is read again. Nothing else is sent twice: a request
+// without an answer (a timeout) may have been acted on.
 func (d *Driver) signedAt(ctx context.Context, base, method, path string, q url.Values, dest any) error {
 	if d.cfg.APIKey == "" || d.cfg.APISecret == "" {
 		return fmt.Errorf("binance: missing API credentials")
@@ -503,7 +556,21 @@ func (d *Driver) signedAt(ctx context.Context, base, method, path string, q url.
 	if q == nil {
 		q = url.Values{}
 	}
-	q.Set("timestamp", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	late, err := d.send(ctx, base, method, path, q, dest)
+	if !late {
+		return err
+	}
+	if _, rerr := d.ClockOffset(ctx); rerr != nil {
+		return err
+	}
+	_, err = d.send(ctx, base, method, path, q, dest)
+	return err
+}
+
+// send signs q with the venue's time and sends it once. late says the venue
+// refused it for its time.
+func (d *Driver) send(ctx context.Context, base, method, path string, q url.Values, dest any) (late bool, err error) {
+	q.Set("timestamp", strconv.FormatInt(d.now(ctx).UnixMilli(), 10))
 	q.Set("recvWindow", "5000")
 	payload := q.Encode()
 	mac := hmac.New(sha256.New, []byte(d.cfg.APISecret))
@@ -512,31 +579,33 @@ func (d *Driver) signedAt(ctx context.Context, base, method, path string, q url.
 	u := base + path + "?" + payload + "&signature=" + sig
 	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("X-MBX-APIKEY", d.cfg.APIKey)
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return d.clean(err)
+		return false, d.clean(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return d.clean(err)
+		return false, d.clean(err)
 	}
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Code int `json:"code"`
 		}
-		if json.Unmarshal(body, &e) == nil && (e.Code == codeNoSuchOrder || e.Code == codeUnknownOrder) {
-			return fmt.Errorf("binance: %w", exchangex.ErrOrderNotFound)
+		_ = json.Unmarshal(body, &e) // an answer that is not JSON leaves Code 0
+		if e.Code == codeNoSuchOrder || e.Code == codeUnknownOrder {
+			return false, fmt.Errorf("binance: %w", exchangex.ErrOrderNotFound)
 		}
-		return d.clean(fmt.Errorf("binance: %s: %s", resp.Status, truncate(body)))
+		// only a refusal (4xx) for the time is sent again; a server error never is
+		return resp.StatusCode < 500 && e.Code == codeTimestamp, d.clean(fmt.Errorf("binance: %s: %s", resp.Status, truncate(body)))
 	}
 	if dest == nil {
-		return nil
+		return false, nil
 	}
-	return json.Unmarshal(body, dest)
+	return false, json.Unmarshal(body, dest)
 }
 
 // clean removes the key, the secret and the signed query from err.

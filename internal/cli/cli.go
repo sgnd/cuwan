@@ -32,7 +32,7 @@ var Version = "dev"
 var (
 	masterKey  = keychain.Key
 	openDriver = exchangex.Open
-	isAgent    = out.Agent
+	scripted   = out.JSON // an agent or a script: never asked, a missing yes is an error
 	goos       = runtime.GOOS
 	openTTY    = func() (io.ReadWriteCloser, error) {
 		return os.OpenFile("/dev/tty", os.O_RDWR, 0)
@@ -232,11 +232,11 @@ func needOne(f *flags, usage string) (string, error) {
 // macOS the person answers in a window of their own, which an agent in a
 // terminal cannot answer. On Linux the person types the yes at the
 // terminal device, never on stdin; an agent that drives a terminal can
-// type it too (see SECURITY.md). An agent that says it is one (CUWAN_AGENT
-// or output that is not a terminal) gets NEEDS_PERSON before any question,
-// with the command for the person to run.
+// type it too (see SECURITY.md). An agent that says it is one (CUWAN_AGENT)
+// and a script (output that is not a terminal) get NEEDS_PERSON before any
+// question, with the command for the person to run.
 func confirm(command, question, yes string) error {
-	if isAgent() {
+	if scripted() {
 		return fmt.Errorf("NEEDS_PERSON: a person runs this: %s", command)
 	}
 	if goos == "darwin" {

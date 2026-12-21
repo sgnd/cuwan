@@ -41,7 +41,7 @@ func cmdGuideInstall(args []string) int {
 		return 0
 	}
 	project, dry := f.set["project"], f.set["dry-run"]
-	if out.Agent() && !project && !dry {
+	if out.JSON() && !project && !dry {
 		return out.Fail("guide.install", fmt.Errorf("NEEDS_PERSON: the home-wide install changes every project on this computer; a person runs it"), 1,
 			"an agent may run `cuwan guide install --project` or `--dry-run`")
 	}

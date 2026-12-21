@@ -255,7 +255,7 @@ func Step(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.
 		if err := Flatten(ctx, bot, ex, rt, save); err != nil {
 			return Result{}, &CloseError{Err: err}
 		}
-		return Result{Stopped: true, Reason: reason}, nil
+		return Result{Stopped: true, Reason: withSoldNote(reason, bot, rt)}, nil
 	}
 	// Range exits run only after the guard, so no exit setting can skip it.
 	if res, done, err := exits(ctx, bot, ex, rt, save, t.Price); done || err != nil {
@@ -360,6 +360,24 @@ func NetSize(rt *store.Runtime) float64 {
 	return n
 }
 
+// SoldNote says, for a spot bot that sold more than it bought, that there
+// is nothing to sell back and how much it sold; "" for any other bot.
+func SoldNote(bot *store.Bot, rt *store.Runtime) string {
+	net := NetSize(rt)
+	if bot.Futures || net > -Eps {
+		return ""
+	}
+	return fmt.Sprintf("nothing to sell back: on spot the bot sold %g %s more than it bought; cuwan does not buy it back", -net, bot.Symbol)
+}
+
+// withSoldNote adds SoldNote to reason, when there is one.
+func withSoldNote(reason string, bot *store.Bot, rt *store.Runtime) string {
+	if note := SoldNote(bot, rt); note != "" {
+		return reason + "; " + note
+	}
+	return reason
+}
+
 // position returns the venue's signed position on the bot's symbol.
 func position(ctx context.Context, bot *store.Bot, ex exchangex.Exchange) (exchangex.Position, error) {
 	ps, err := ex.Positions(ctx)
@@ -379,9 +397,11 @@ func position(ctx context.Context, bot *store.Bot, ex exchangex.Exchange) (excha
 }
 
 // Flatten cancels the bot's open orders and closes the bot's own net size:
-// reduce-only on futures, a sell of the bought base asset on spot. It
-// refuses when the venue position or balance does not cover the bot's own
-// size, and checks that the close filled.
+// reduce-only on futures, a sell of the bought base asset on spot. On spot
+// a bot that sold more than it bought has nothing to sell back, and it
+// never buys back by itself (SoldNote says so). It refuses when the venue
+// position or balance does not cover the bot's own size, and checks that
+// the close filled.
 func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
 	if err := Reconcile(ctx, bot, ex, rt, save); err != nil {
 		return err
@@ -491,7 +511,7 @@ func closeNet(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *st
 	}
 	futures := bot.Futures
 	if !futures && start < 0 {
-		return fmt.Errorf("the bot sold %g more than it bought on spot; nothing to sell back, check the venue", -start)
+		return nil // nothing to sell back; buying back is the person's call
 	}
 	before, err := covered(ctx, bot, ex)
 	if err != nil {
