@@ -106,7 +106,11 @@ fetch() {
 if [ -z "$v" ]; then
   rc=0
   page=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || rc=$?
-  if [ "$rc" -ne 0 ]; then
+  # curl ends with 22 when the address answers 404: there is no release
+  # yet, as when it leads to the release list
+  if [ "$rc" -eq 22 ]; then
+    page=
+  elif [ "$rc" -ne 0 ]; then
     echo "Could not look up the newest cuwan release. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
     exit 1
   fi

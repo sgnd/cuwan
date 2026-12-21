@@ -52,7 +52,8 @@ its highlights; the sections below them give the details. Versions follow
   check a release by hand.
 - `install.sh` looks up the newest release's tag once, takes every file
   from that tag and installs only when the signed `checksums.txt` names
-  it. It says so when neither `sha256sum` nor `shasum` is there.
+  it. It says so when neither `sha256sum` nor `shasum` is there, and says
+  that there is no release yet when GitHub answers 404 for the newest one.
 
 ## v0.0.1 - 2026-11-22
 

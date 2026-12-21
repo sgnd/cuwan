@@ -170,9 +170,9 @@ func runInstallWith(t *testing.T, script string, rel release, tools []string, en
 	}
 	// curl, as GitHub answers: the last word is the URL, -o names the file.
 	// The newest release's address leads to the page of its tag (LATEST),
-	// or to the release list when there is none; a file comes from its
-	// tag's folder, and one the release does not have fails as curl -f does
-	// on a 404.
+	// or to the release list when there is none, or answers 404 when
+	// LATEST_404 is set; a file comes from its tag's folder, and one the
+	// release does not have fails as curl -f does on a 404.
 	log := filepath.Join(dir, "curl.log")
 	write(filepath.Join(bin, "curl"), `#!/bin/sh
 out=
@@ -183,6 +183,7 @@ done
 echo "$1" >>"$CURL_LOG"
 case "$1" in
   */releases/latest)
+    [ -z "$LATEST_404" ] || exit 22
     if [ -n "$LATEST" ]; then printf '%s' "https://github.com/sgnd/cuwan/releases/tag/$LATEST"; else printf '%s' "https://github.com/sgnd/cuwan/releases"; fi
     exit 0 ;;
   */releases/latest/download/*) file=$RELEASES/$LATEST/${1##*/} ;;
@@ -328,19 +329,26 @@ func TestInstallScriptWithoutAReleaseKey(t *testing.T) {
 }
 
 // Between the merge of the release key and the first release, there is
-// nothing to download: install.sh says so and points to the source.
+// nothing to download: install.sh says so and points to the source, both
+// when the newest release's address leads to the release list and when it
+// answers 404.
 func TestInstallScriptBeforeTheFirstRelease(t *testing.T) {
 	pub, _, _ := newKey()
-	r := runInstall(t, withKey(t, pub), release{}, "perl")
-	if r.ok || r.installed != "" {
-		t.Fatalf("ended well with no release:\n%s", r.out)
-	}
-	for _, say := range []string{"no cuwan release for", "make build"} {
-		if !strings.Contains(r.out, say) {
-			t.Errorf("the message does not say %q:\n%s", say, r.out)
+	for _, env := range [][]string{nil, {"LATEST_404=1"}} {
+		r := runInstall(t, withKey(t, pub), release{}, "perl", env...)
+		if r.ok || r.installed != "" || r.downloads != 1 {
+			t.Fatalf("%v: want a stop after one request (ok=%v, %d requests):\n%s", env, r.ok, r.downloads, r.out)
+		}
+		for _, say := range []string{"no cuwan release for", "make build"} {
+			if !strings.Contains(r.out, say) {
+				t.Errorf("%v: the message does not say %q:\n%s", env, say, r.out)
+			}
+		}
+		if strings.Contains(r.out, "internet connection") {
+			t.Errorf("%v: the message blames the connection:\n%s", env, r.out)
 		}
 	}
-	r = runInstall(t, withKey(t, pub), release{}, "perl", "CUWAN_VERSION=v0.9.0")
+	r := runInstall(t, withKey(t, pub), release{}, "perl", "CUWAN_VERSION=v0.9.0")
 	if r.ok || !strings.Contains(r.out, "There is no cuwan v0.9.0") {
 		t.Errorf("a version that does not exist: want it named (ok=%v):\n%s", r.ok, r.out)
 	}
