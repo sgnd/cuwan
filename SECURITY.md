@@ -101,7 +101,11 @@ provenance for every archive.
 [`install.sh`](install.sh) refuses a release whose signature does not match
 the public key on its `KEYS="..."` line, or whose `checksums.txt` names
 another version than the one asked for, and then checks the archive
-against `checksums.txt`. While that line holds no key, it installs nothing.
+against `checksums.txt`. Without `CUWAN_VERSION` it looks up the tag of the
+newest release once, takes every file from that tag, and requires
+`checksums.txt` to name that tag. While the `KEYS` line holds no key, it
+installs nothing; without `sha256sum` or `shasum` it installs nothing
+either.
 
 To check a download by hand (OpenSSL 3; the `openssl` of macOS is
 LibreSSL, which cannot check Ed25519, so use Homebrew's), download

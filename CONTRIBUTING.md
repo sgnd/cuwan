@@ -117,7 +117,18 @@ the screen, on a command line or in a file of the repository:
    ```bash
    gh secret set RELEASE_SIGNING_KEY --env release --repo sgnd/cuwan < ~/cuwan-release.key
    ```
-4. Keep a copy of the key file in a password manager, then delete the file.
+4. Check that the key is not a repository secret too. A repository secret
+   reaches every workflow run, not only the release job of a `v*` tag:
+
+   ```bash
+   gh secret list --repo sgnd/cuwan
+   ```
+
+   lists the repository's secrets: `RELEASE_SIGNING_KEY` must not be among
+   them (remove it with `gh secret delete RELEASE_SIGNING_KEY --repo
+   sgnd/cuwan` if it is). `gh secret list --env release --repo sgnd/cuwan`
+   lists it once. Check again whenever the key is changed.
+5. Keep a copy of the key file in a password manager, then delete the file.
    GitHub never shows the secret again. Without the key, no later release
    can be signed with the key that `install.sh` holds.
 

@@ -49,7 +49,9 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuw
 
 [`install.sh`](install.sh) checks the release's signature and the
 archive's checksum before it installs anything, and refuses on any
-mismatch; it needs OpenSSL 3 or perl for that. It installs to
+mismatch; it needs OpenSSL 3 or perl, and `sha256sum` or `shasum`, for
+that. It looks up the newest release's tag once and takes every file from
+that tag. It installs to
 `/usr/local/bin` when you can write there, otherwise to `~/.local/bin`, and
 never runs `sudo`. Set `CUWAN_INSTALL_DIR` for another folder and
 `CUWAN_VERSION=v0.1.0` for one version. To check a download by hand, see

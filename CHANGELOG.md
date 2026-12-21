@@ -48,6 +48,9 @@ its highlights; the sections below them give the details. Versions follow
   `install.sh` installs only a release whose signature matches the key in
   it and whose archive matches `checksums.txt`; SECURITY.md shows how to
   check a release by hand.
+- `install.sh` looks up the newest release's tag once, takes every file
+  from that tag and installs only when the signed `checksums.txt` names
+  it. It says so when neither `sha256sum` nor `shasum` is there.
 
 ## v0.0.1 - 2026-11-22
 

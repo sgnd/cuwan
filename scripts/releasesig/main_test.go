@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -215,7 +216,44 @@ func TestReleaseWorkflowSignsBeforePublishing(t *testing.T) {
 	if sign > attest || sign > publish {
 		t.Errorf("the job attests (line %d) or publishes (line %d) before it signs (line %d)", attest, publish, sign)
 	}
-	if key := lineOf(job, "secrets.RELEASE_SIGNING_KEY"); key < 0 || key > sign {
-		t.Errorf("the key is read at line %d, not in the signing step (line %d)", key, sign)
+}
+
+// The signing key reaches one step only: the environment of the step that
+// signs. Set on the job, on the workflow or on another step, every program
+// those run (actions included) could read it.
+func TestReleaseWorkflowGivesTheKeyToTheSigningStepOnly(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	const step = "      - name: Sign checksums.txt"
+	first, last := -1, len(lines)
+	for i, line := range lines {
+		if line == step {
+			first = i
+			continue
+		}
+		if first >= 0 && i > first && last == len(lines) && (strings.HasPrefix(line, "      - ") || (strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "        "))) {
+			last = i
+		}
+	}
+	if first < 0 {
+		t.Fatalf("release.yml has no step %q", strings.TrimSpace(step))
+	}
+	want := "          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}"
+	found := false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") || !strings.Contains(line, "RELEASE_SIGNING_KEY") {
+			continue
+		}
+		if i <= first || i >= last || line != want || !slices.Contains(lines[first:i], "        env:") {
+			t.Errorf("line %d gives out the signing key outside the env of the signing step: %q", i+1, line)
+			continue
+		}
+		found = true
+	}
+	if !found {
+		t.Error("the signing step does not get the key from the secret RELEASE_SIGNING_KEY")
 	}
 }
