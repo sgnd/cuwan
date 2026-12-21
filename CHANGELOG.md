@@ -26,6 +26,13 @@ its highlights; the sections below them give the details. Versions follow
 
 ### Fixed
 
+- `run stop` reaches a bot while `run start` still places its grid or
+  resumes it. A resume that fails, or an audit entry that cannot be
+  written once orders are on the exchange, now halts the bot as a signal
+  does. A halt sends every cancel also when the cuwan folder cannot be
+  written, and its alert says when the halt could not be stored. A bot
+  name that differs from another bot's only in case is refused, as the two
+  would share one lock on macOS.
 - Hyperliquid: the request nonce is saved in the sealed store, per signer
   address and network, before the request is sent. A restart, a second
   cuwan process on the same cuwan folder or a clock that stepped back no
@@ -43,6 +50,10 @@ its highlights; the sections below them give the details. Versions follow
   `install.sh` installs only a release whose signature matches the key in
   it and whose archive matches `checksums.txt`; SECURITY.md shows how to
   check a release by hand.
+- `install.sh` looks up the newest release's tag once, takes every file
+  from that tag and installs only when the signed `checksums.txt` names
+  it. It says so when neither `sha256sum` nor `shasum` is there, and says
+  that there is no release yet when GitHub answers 404 for the newest one.
 
 ## v0.0.1 - 2026-11-22
 

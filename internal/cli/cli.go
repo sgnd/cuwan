@@ -152,8 +152,12 @@ func (e *env) audit(command string, fields map[string]any) error {
 	for k, v := range fields {
 		rec[k] = v
 	}
-	return e.st.Update(func(s *store.State) error { return s.Append(rec) })
+	return e.st.Update(func(s *store.State) error { return appendAudit(s, rec) })
 }
+
+// appendAudit adds one entry to the audit log. Tests replace it to make a
+// write fail at a chosen command.
+var appendAudit = func(s *store.State, rec map[string]any) error { return s.Append(rec) }
 
 // withEnv opens the store or fails the command.
 func withEnv(cmd string, fn func(e *env) int) int {

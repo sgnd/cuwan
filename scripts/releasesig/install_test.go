@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"os"
 	"os/exec"
@@ -71,6 +72,7 @@ func noChecker(t *testing.T) {
 }
 
 type release struct {
+	tag     string // the tag it is published under; "" = there is no release
 	archive []byte // nil = the release has no archive for this computer
 	sums    string // "" = the release has no checksums.txt
 	sig     string // "" = the release has no checksums.txt.sig
@@ -100,13 +102,13 @@ func tarball(t *testing.T, mark string) []byte {
 	return buf.Bytes()
 }
 
-// newRelease is release tag for this computer whose cuwan is a script that
-// prints mark.
+// newRelease is release tag for this computer, published under that tag,
+// whose cuwan is a script that prints mark.
 func newRelease(t *testing.T, tag, mark string) release {
 	t.Helper()
 	archive := tarball(t, mark)
 	sum := sha256.Sum256(archive)
-	return release{archive: archive, sums: versionLine(tag, "2026-12-21") + hex.EncodeToString(sum[:]) + "  " + archiveFile() + "\n"}
+	return release{tag: tag, archive: archive, sums: versionLine(tag, "2026-12-21") + hex.EncodeToString(sum[:]) + "  " + archiveFile() + "\n"}
 }
 
 func signed(t *testing.T, priv string, rel release) release {
@@ -120,20 +122,34 @@ func signed(t *testing.T, priv string, rel release) release {
 }
 
 type result struct {
-	out       string // what the script printed
-	ok        bool   // the script ended with 0
-	installed string // the file it installed ("" = nothing)
-	downloads int    // how often it called curl
+	out       string   // what the script printed
+	ok        bool     // the script ended with 0
+	installed string   // the file it installed ("" = nothing)
+	downloads int      // how often it called curl
+	urls      []string // the addresses it gave curl, in order
 }
 
-// runInstall runs script against rel with only checker (and the plain
-// tools) on PATH.
+// runInstall runs script against rel, the newest release, with only
+// checker (and the plain tools) on PATH.
 func runInstall(t *testing.T, script string, rel release, checker string, env ...string) result {
 	t.Helper()
+	return runInstallWith(t, script, rel, append(append([]string{}, installTools...), checker), env...)
+}
+
+// runInstallWith runs script against rel, the newest release, with only
+// tools on PATH.
+func runInstallWith(t *testing.T, script string, rel release, tools []string, env ...string) result {
+	t.Helper()
 	dir := t.TempDir()
-	served, bin, dest := filepath.Join(dir, "release"), filepath.Join(dir, "bin"), filepath.Join(dir, "dest")
-	for _, d := range []string{served, bin, dest} {
+	root, bin, dest := filepath.Join(dir, "releases"), filepath.Join(dir, "bin"), filepath.Join(dir, "dest")
+	for _, d := range []string{root, bin, dest} {
 		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := filepath.Join(root, rel.tag)
+	if rel.tag != "" {
+		if err := os.Mkdir(served, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -152,8 +168,11 @@ func runInstall(t *testing.T, script string, rel release, checker string, env ..
 	if rel.sig != "" {
 		write(filepath.Join(served, "checksums.txt.sig"), rel.sig, 0o644)
 	}
-	// curl: the last word is the URL, -o names the file; a file the
-	// release does not have fails as curl -f does on a 404
+	// curl, as GitHub answers: the last word is the URL, -o names the file.
+	// The newest release's address leads to the page of its tag (LATEST),
+	// or to the release list when there is none, or answers 404 when
+	// LATEST_404 is set; a file comes from its tag's folder, and one the
+	// release does not have fails as curl -f does on a 404.
 	log := filepath.Join(dir, "curl.log")
 	write(filepath.Join(bin, "curl"), `#!/bin/sh
 out=
@@ -162,10 +181,19 @@ while [ $# -gt 1 ]; do
   shift
 done
 echo "$1" >>"$CURL_LOG"
-[ -n "$out" ] && [ -f "$SERVED/${1##*/}" ] || exit 22
-cp "$SERVED/${1##*/}" "$out"
+case "$1" in
+  */releases/latest)
+    [ -z "$LATEST_404" ] || exit 22
+    if [ -n "$LATEST" ]; then printf '%s' "https://github.com/sgnd/cuwan/releases/tag/$LATEST"; else printf '%s' "https://github.com/sgnd/cuwan/releases"; fi
+    exit 0 ;;
+  */releases/latest/download/*) file=$RELEASES/$LATEST/${1##*/} ;;
+  */releases/download/*) file=$RELEASES/${1#*/releases/download/} ;;
+  *) exit 22 ;;
+esac
+[ -n "$out" ] && [ -f "$file" ] || exit 22
+cp "$file" "$out"
 `, 0o755)
-	for _, tool := range append(append([]string{}, installTools...), checker) {
+	for _, tool := range tools {
 		if p, err := exec.LookPath(tool); err == nil {
 			if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
 				t.Fatal(err)
@@ -176,11 +204,12 @@ cp "$SERVED/${1##*/}" "$out"
 	write(path, script, 0o644)
 	cmd := exec.Command("/bin/sh", path)
 	cmd.Env = append([]string{"PATH=" + bin, "HOME=" + dir, "SHELL=/bin/sh", "CUWAN_INSTALL_DIR=" + dest,
-		"SERVED=" + served, "CURL_LOG=" + log, "TMPDIR=" + dir}, env...)
+		"RELEASES=" + root, "LATEST=" + rel.tag, "CURL_LOG=" + log, "TMPDIR=" + dir}, env...)
 	b, err := cmd.CombinedOutput()
 	got, _ := os.ReadFile(filepath.Join(dest, "cuwan"))
 	calls, _ := os.ReadFile(log)
-	return result{out: string(b), ok: err == nil, installed: string(got), downloads: strings.Count(string(calls), "\n")}
+	urls := strings.Fields(string(calls))
+	return result{out: string(b), ok: err == nil, installed: string(got), downloads: len(urls), urls: urls}
 }
 
 func TestInstallScriptChecksTheSignature(t *testing.T) {
@@ -222,6 +251,16 @@ func TestInstallScriptChecksTheSignature(t *testing.T) {
 		noVersion.sums = noVersion.sums[strings.IndexByte(noVersion.sums, '\n')+1:]
 		noVersion = signed(t, priv, noVersion)
 
+		// three words with the version in its place, but not the word
+		// that starts a cuwan version line
+		otherWord := newRelease(t, "v0.1.0", "other word")
+		otherWord.sums = "other-release" + strings.TrimPrefix(otherWord.sums, versionWord)
+		otherWord = signed(t, priv, otherWord)
+
+		// the signed files of v0.1.0, published again under a newer tag
+		older := good
+		older.tag = "v0.2.0"
+
 		for _, c := range []struct {
 			name    string
 			rel     release
@@ -240,8 +279,10 @@ func TestInstallScriptChecksTheSignature(t *testing.T) {
 			{"no signature file", unsigned, nil, false, "has no signature"},
 			{"an unsigned release asked for by version", unsigned, []string{"CUWAN_VERSION=v0.1.0"}, false, "has no signature"},
 			{"a signature file without a signature", junk, nil, false, "has no signature"},
-			{"a signed release under another version", good, []string{"CUWAN_VERSION=v0.2.0"}, false, "holds cuwan v0.1.0"},
+			{"a signed release under another version", older, []string{"CUWAN_VERSION=v0.2.0"}, false, "holds cuwan v0.1.0"},
+			{"an older signed release as the newest", older, nil, false, "holds cuwan v0.1.0"},
 			{"a signed release that names no version", noVersion, nil, false, "does not name its version"},
+			{"a version line with another first word", otherWord, nil, false, "does not name its version"},
 		} {
 			t.Run(checker+"/"+c.name, func(t *testing.T) {
 				r := runInstall(t, script, c.rel, checker, c.env...)
@@ -288,19 +329,26 @@ func TestInstallScriptWithoutAReleaseKey(t *testing.T) {
 }
 
 // Between the merge of the release key and the first release, there is
-// nothing to download: install.sh says so and points to the source.
+// nothing to download: install.sh says so and points to the source, both
+// when the newest release's address leads to the release list and when it
+// answers 404.
 func TestInstallScriptBeforeTheFirstRelease(t *testing.T) {
 	pub, _, _ := newKey()
-	r := runInstall(t, withKey(t, pub), release{}, "perl")
-	if r.ok || r.installed != "" {
-		t.Fatalf("ended well with no release:\n%s", r.out)
-	}
-	for _, say := range []string{"no cuwan release for", "make build"} {
-		if !strings.Contains(r.out, say) {
-			t.Errorf("the message does not say %q:\n%s", say, r.out)
+	for _, env := range [][]string{nil, {"LATEST_404=1"}} {
+		r := runInstall(t, withKey(t, pub), release{}, "perl", env...)
+		if r.ok || r.installed != "" || r.downloads != 1 {
+			t.Fatalf("%v: want a stop after one request (ok=%v, %d requests):\n%s", env, r.ok, r.downloads, r.out)
+		}
+		for _, say := range []string{"no cuwan release for", "make build"} {
+			if !strings.Contains(r.out, say) {
+				t.Errorf("%v: the message does not say %q:\n%s", env, say, r.out)
+			}
+		}
+		if strings.Contains(r.out, "internet connection") {
+			t.Errorf("%v: the message blames the connection:\n%s", env, r.out)
 		}
 	}
-	r = runInstall(t, withKey(t, pub), release{}, "perl", "CUWAN_VERSION=v0.9.0")
+	r := runInstall(t, withKey(t, pub), release{}, "perl", "CUWAN_VERSION=v0.9.0")
 	if r.ok || !strings.Contains(r.out, "There is no cuwan v0.9.0") {
 		t.Errorf("a version that does not exist: want it named (ok=%v):\n%s", r.ok, r.out)
 	}
@@ -327,6 +375,120 @@ func TestInstallScriptRefusesAStrangeVersion(t *testing.T) {
 		r := runInstall(t, withKey(t, pub), rel, "perl", "CUWAN_VERSION="+v)
 		if r.ok || r.installed != "" || r.downloads != 0 || !strings.Contains(r.out, "is not a cuwan version") {
 			t.Errorf("CUWAN_VERSION=%q: want a refusal before any download (ok=%v, %d downloads):\n%s", v, r.ok, r.downloads, r.out)
+		}
+	}
+}
+
+// firstChecker is a program on this computer that can check a signature,
+// or "" when there is none.
+func firstChecker() string {
+	for _, c := range checkers {
+		if canCheck(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// A plain install asks once which tag is the newest release, then takes
+// the archive, checksums.txt and its signature all from that tag.
+func TestInstallScriptResolvesTheNewestReleaseOnce(t *testing.T) {
+	checker := firstChecker()
+	if checker == "" {
+		noChecker(t)
+	}
+	pub, priv, _ := newKey()
+	r := runInstall(t, withKey(t, pub), signed(t, priv, newRelease(t, "v0.1.0", "good")), checker)
+	if !r.ok || !strings.Contains(r.out, "Installing cuwan v0.1.0") {
+		t.Fatalf("not installed (ok=%v):\n%s", r.ok, r.out)
+	}
+	if len(r.urls) != 4 || r.urls[0] != "https://github.com/sgnd/cuwan/releases/latest" {
+		t.Fatalf("want the newest release's address once, then three files: %q", r.urls)
+	}
+	for _, u := range r.urls[1:] {
+		if !strings.HasPrefix(u, "https://github.com/sgnd/cuwan/releases/download/v0.1.0/") {
+			t.Errorf("%s is not a file of the tag v0.1.0", u)
+		}
+	}
+}
+
+// The newest release's address must lead to a tag of the form vX.Y.Z, the
+// only form the release workflow publishes; anything else stops before
+// any file is downloaded.
+func TestInstallScriptRefusesAStrangeNewestTag(t *testing.T) {
+	pub, priv, _ := newKey()
+	rel := signed(t, priv, newRelease(t, "v0.1.0", "good"))
+	for _, tag := range []string{"v0.1", "0.1.0", "v0.1.0-rc1", "v0.1.0/x", "v0..1.0", "latest"} {
+		r := runInstall(t, withKey(t, pub), rel, "perl", "LATEST="+tag)
+		if r.ok || r.installed != "" || r.downloads != 1 || !strings.Contains(r.out, "is not a cuwan version") || !strings.Contains(r.out, "nothing was installed") {
+			t.Errorf("newest tag %q: want a refusal after one request (ok=%v, %d requests):\n%s", tag, r.ok, r.downloads, r.out)
+		}
+	}
+}
+
+// Without sha256sum or shasum the download cannot be checked against
+// checksums.txt: the installer says so before it downloads anything.
+func TestInstallScriptWithoutASha256Tool(t *testing.T) {
+	pub, priv, _ := newKey()
+	rel := signed(t, priv, newRelease(t, "v0.1.0", "good"))
+	var tools []string
+	for _, tool := range installTools {
+		if tool != "sha256sum" && tool != "shasum" {
+			tools = append(tools, tool)
+		}
+	}
+	r := runInstallWith(t, withKey(t, pub), rel, append(tools, "perl"))
+	if r.ok || r.installed != "" || r.downloads != 0 {
+		t.Fatalf("want a refusal before any download (ok=%v, %d requests):\n%s", r.ok, r.downloads, r.out)
+	}
+	for _, say := range []string{"sha256sum or shasum", "nothing was installed"} {
+		if !strings.Contains(r.out, say) {
+			t.Errorf("the refusal does not say %q:\n%s", say, r.out)
+		}
+	}
+}
+
+// The perl check of install.sh takes a key of 32 bytes and a signature of
+// 64 bytes only. A good signature with a zero byte added would verify
+// without that check: perl reads the extra byte as the top of s.
+func TestInstallScriptPerlCheckTakesExactLengths(t *testing.T) {
+	if !canCheck("perl") {
+		noChecker(t)
+	}
+	s := readScript(t)
+	start := strings.Index(s, "ed25519_pl='\n")
+	end := strings.Index(s, "\n'\n")
+	if start < 0 || end < start {
+		t.Fatal("install.sh has no ed25519_pl='...' program")
+	}
+	program := s[start+len("ed25519_pl='\n") : end]
+	pub, priv, _ := newKey()
+	msg := filepath.Join(t.TempDir(), "checksums.txt")
+	if err := os.WriteFile(msg, []byte("cuwan-release v0.1.0 2026-12-21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(msg)
+	line, err := signLine(priv, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := base64.StdEncoding.DecodeString(pub)
+	sig, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+	b64 := base64.StdEncoding.EncodeToString
+	for _, c := range []struct {
+		name     string
+		key, sig []byte
+		ok       bool
+	}{
+		{"a good signature", key, sig, true},
+		{"a signature with a zero byte added", key, append(append([]byte{}, sig...), 0), false},
+		{"a signature one byte short", key, sig[:63], false},
+		{"a key with a zero byte added", append(append([]byte{}, key...), 0), sig, false},
+		{"a key one byte short", key[:31], sig, false},
+	} {
+		err := exec.Command("perl", "-e", program, b64(c.key), b64(c.sig), msg).Run()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: verified %v, want %v", c.name, err == nil, c.ok)
 		}
 	}
 }

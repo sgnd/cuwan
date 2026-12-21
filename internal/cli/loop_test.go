@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,8 +19,8 @@ var permsTrade = exchangex.Permissions{CanTrade: true}
 
 // liveLoop starts bot g through `run start` with the loop left out, then
 // runs the live loop in the background on the fake venue, holding the bot's
-// lock as `run start` does. The test owns the loop's signals; done gets the
-// loop's exit code once the lock is let go.
+// lock with this process named in it, as `run start` does. The test owns the
+// loop's signals; done gets the loop's exit code once the lock is let go.
 func liveLoop(t *testing.T, fx *fakeEx) (home string, sig chan os.Signal, done chan int) {
 	t.Helper()
 	fx.book = true
@@ -43,6 +45,9 @@ func liveLoop(t *testing.T, fx *fakeEx) (home string, sig chan os.Signal, done c
 	_ = e.st.View(func(s *store.State) error { rt = s.Runtimes["g"]; return nil })
 	lock, err := live.TryLock(home, "g")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := live.MarkLoop(home, "g"); err != nil {
 		t.Fatal(err)
 	}
 	done = make(chan int, 1)
@@ -176,7 +181,7 @@ func TestHaltGivesUpOnAVenueThatDoesNotAnswer(t *testing.T) {
 	}
 	rt := savedRuntime(t)
 	reason := rt.Meta["halt_reason"]
-	if rt.Status != "halted" || !strings.Contains(reason, "cancelling also failed") {
+	if rt.Status != "halted" || !strings.Contains(reason, "5 orders not cancelled") {
 		t.Fatalf("status %q, reason %q", rt.Status, reason)
 	}
 	if len(rt.Orders) != 5 {
@@ -313,9 +318,8 @@ func TestSignalWhileResumingHalts(t *testing.T) {
 	}
 }
 
-// A lock held with no process ID in it (a loop still starting, or another
-// `run stop`): `run stop` signals nothing, cancels nothing and says to try
-// again in a moment.
+// A lock held with no process ID in it (another `run stop`): `run stop`
+// signals nothing, cancels nothing and says to try again in a moment.
 func TestRunStopOnALockWithoutALoopSaysTryAgain(t *testing.T) {
 	fx := &fakeEx{perms: permsTrade}
 	home := setup(t, fx)
@@ -334,7 +338,7 @@ func TestRunStopOnALockWithoutALoopSaysTryAgain(t *testing.T) {
 	t.Cleanup(func() { signalLoop, stopWait = prev, prevWait })
 	fx.calls = nil
 	code, env := call(t, "run", "stop", "g")
-	if code == 0 || !strings.Contains(env.Error, "may still be starting") || !strings.Contains(env.Error, "try again in a moment") {
+	if code == 0 || !strings.Contains(env.Error, "another `cuwan run stop`") || !strings.Contains(env.Error, "try again in a moment") {
 		t.Fatalf("%d %+v", code, env)
 	}
 	if len(fx.calls) != 0 {
@@ -343,4 +347,240 @@ func TestRunStopOnALockWithoutALoopSaysTryAgain(t *testing.T) {
 	if rt := savedRuntime(t); rt.Status != "running" {
 		t.Errorf("status %q", rt.Status)
 	}
+}
+
+// `run stop` reaches a `run start` that still places the grid: the start
+// names its process in the bot's lock as soon as it catches the signals.
+// The stop signals it at once, the placing ends between two orders, the
+// halt cancels what was placed, and the stop then marks the bot stopped.
+func TestRunStopReachesAStartPlacingTheGrid(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	sig := ownSignals(t)
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signalled, started := make(chan int, 1), make(chan struct{})
+	prev, prevWait := signalLoop, stopWait
+	stopWait = 3 * time.Second
+	signalLoop = func(pid int) error {
+		sig <- syscall.SIGTERM
+		signalled <- pid
+		<-started // the start has let go of the lock before the stop goes on
+		return nil
+	}
+	t.Cleanup(func() { signalLoop, stopWait = prev, prevWait })
+	stopped := make(chan int, 1)
+	fx.onPlace = func(n int) {
+		if n != 2 {
+			return
+		}
+		go func() { stopped <- stop(e, "g", false) }()
+		select {
+		case pid := <-signalled:
+			if pid != os.Getpid() {
+				t.Errorf("signalled process %d, the start is %d", pid, os.Getpid())
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("`run stop` did not signal the start while it placed the grid")
+		}
+	}
+	code, _ := call(t, "run", "start", "g")
+	close(started)
+	if code == 0 {
+		t.Error("exit code 0 after `run stop` ended the start")
+	}
+	select {
+	case c := <-stopped:
+		if c != 0 {
+			t.Errorf("run stop: code %d", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("`run stop` did not end")
+	}
+	if p, c := countCalls(fx.calls, "place"), countCalls(fx.calls, "cancel"); p != 2 || c != 2 {
+		t.Errorf("placed %d, cancelled %d, want 2 and 2: %v", p, c, fx.calls)
+	}
+	if rt := savedRuntime(t); rt.Status != "stopped" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// runningRuntime saves a running runtime of bot g with one open order, as
+// a loop that died leaves it for `run start` to resume.
+func runningRuntime(t *testing.T) {
+	t.Helper()
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Update(func(s *store.State) error {
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "abc"},
+			Orders: []store.Order{{ClientOID: "old", ExchangeID: "old", Status: "pending"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A resume that fails halts the bot: its orders are cancelled, it is
+// marked halted and a person is told, also when a signal came meanwhile.
+// Before, `run start` ended with an error and left the orders unwatched.
+func TestResumeThatFailsHalts(t *testing.T) {
+	for _, withSignal := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no signal", true: "signal"}[withSignal], func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true, badReads: 1}
+			setup(t, fx)
+			asPerson(t, "y")
+			runningRuntime(t)
+			sig := ownSignals(t)
+			if withSignal {
+				sig <- syscall.SIGTERM
+			}
+			code, env := call(t, "run", "start", "g")
+			if code == 0 {
+				t.Fatalf("exit code 0: %+v", env)
+			}
+			if n := countCalls(fx.calls, "cancel"); n != 1 {
+				t.Errorf("cancels %d, want the 1 order of the run: %v", n, fx.calls)
+			}
+			rt := savedRuntime(t)
+			reason := rt.Meta["halt_reason"]
+			if rt.Status != "halted" || !strings.Contains(reason, "resume") || strings.Contains(reason, "signal") != withSignal {
+				t.Errorf("status %q, reason %q", rt.Status, reason)
+			}
+			if o := rt.Orders[0]; o.Status == "open" || o.Status == "pending" {
+				t.Errorf("order %s left %s", o.ClientOID, o.Status)
+			}
+		})
+	}
+}
+
+// An audit write that fails after the grid is placed, or after a run is
+// resumed, halts the bot: no exit of `run start` leaves orders open
+// without a halt and an alert.
+func TestAuditFailureWithOrdersOpenHalts(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		resume  bool
+		command string
+		cancels int
+	}{
+		{"start", false, "run.start", 5},
+		{"resume", true, "run.resume", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true}
+			setup(t, fx)
+			asPerson(t, "y")
+			if c.resume {
+				runningRuntime(t)
+			}
+			prev := appendAudit
+			appendAudit = func(s *store.State, rec map[string]any) error {
+				if rec["command"] == c.command {
+					return errors.New("fake: the disk is full")
+				}
+				return prev(s, rec)
+			}
+			t.Cleanup(func() { appendAudit = prev })
+			code, env := call(t, "run", "start", "g")
+			if code == 0 {
+				t.Fatalf("exit code 0: %+v", env)
+			}
+			if n := countCalls(fx.calls, "cancel"); n != c.cancels {
+				t.Errorf("cancels %d, want %d: %v", n, c.cancels, fx.calls)
+			}
+			rt := savedRuntime(t)
+			if rt.Status != "halted" || !strings.Contains(rt.Meta["halt_reason"], "audit") {
+				t.Errorf("status %q, reason %q", rt.Status, rt.Meta["halt_reason"])
+			}
+		})
+	}
+}
+
+// When the cuwan folder cannot be written once the grid is placed, the
+// halt still cancels every order of the bot. It cannot store the halted
+// status, so `run status` still says running: the alert says so and sends
+// the person to the exchange.
+func TestHaltWithAFolderThatCannotBeWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	fx := &fakeEx{perms: permsTrade, book: true}
+	home := setup(t, fx)
+	asPerson(t, "y")
+	prev := appendAudit
+	appendAudit = func(s *store.State, rec map[string]any) error {
+		if rec["command"] != "run.start" {
+			return prev(s, rec)
+		}
+		if err := os.Chmod(home, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("fake: the disk is full")
+	}
+	t.Cleanup(func() { appendAudit = prev; _ = os.Chmod(home, 0o700) })
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	code, env := call(t, "run", "start", "g")
+	os.Stderr = stderr
+	_ = w.Close()
+	said, _ := io.ReadAll(r)
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code == 0 {
+		t.Fatalf("exit code 0: %+v", env)
+	}
+	if n := countCalls(fx.calls, "cancel"); n != 5 {
+		t.Errorf("cancels %d, want all 5 grid orders: %v", n, fx.calls)
+	}
+	for _, text := range []string{env.Error, string(said)} {
+		for _, say := range []string{"not recorded", "halted status could not be saved", "may still show it running", "on the exchange"} {
+			if !strings.Contains(text, say) {
+				t.Errorf("%q does not say %q", text, say)
+			}
+		}
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q: the folder could not be written, so it cannot have changed", rt.Status)
+	}
+}
+
+// When `run start` cannot write its process ID into the bot's lock, `run
+// stop` could not reach it: it refuses before it places or cancels
+// anything, and stores no runtime.
+func TestRunStartRefusesWhenItCannotWriteItsProcessID(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	prev := markLoop
+	markLoop = func(string, string) error { return errors.New("fake: the disk is full") }
+	t.Cleanup(func() { markLoop = prev })
+	code, env := call(t, "run", "start", "g")
+	if code == 0 || !strings.Contains(env.Error, "process's ID") || !strings.Contains(env.Error, "nothing was placed or cancelled") {
+		t.Fatalf("exit %d: %+v", code, env)
+	}
+	for _, c := range []string{"place", "cancel", "leverage"} {
+		if n := countCalls(fx.calls, c); n != 0 {
+			t.Errorf("%d %s calls after the refusal: %v", n, c, fx.calls)
+		}
+	}
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.st.View(func(s *store.State) error {
+		if rt, ok := s.Runtimes["g"]; ok {
+			t.Errorf("a runtime was stored: %+v", rt)
+		}
+		return nil
+	})
 }

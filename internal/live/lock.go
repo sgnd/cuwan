@@ -58,9 +58,10 @@ func (l *Lock) Unlock() {
 	l.f = nil
 }
 
-// MarkLoop writes this process's ID into the bot's lock file. Only the
-// live loop, which holds the lock, calls it: the ID tells `run stop` which
-// process to signal.
+// MarkLoop writes this process's ID into the bot's lock file. Only `run
+// start` calls it, once it holds the lock and catches the signals that halt
+// the bot: the ID tells `run stop` which process to signal, also while the
+// start places the grid or resumes.
 func MarkLoop(dir, bot string) error {
 	return os.WriteFile(lockPath(dir, bot), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 }

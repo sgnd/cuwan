@@ -46,6 +46,10 @@ var haltWait = 30 * time.Second
 // it, so no test signals a real process.
 var signalLoop = live.SignalLoop
 
+// markLoop writes this process's ID into the bot's lock. Tests replace it
+// to make the write fail.
+var markLoop = live.MarkLoop
+
 // bot loads a bot with its futures flag set from its exchange's market. fit
 // is the error when the bot's leverage does not fit that market.
 func (e *env) bot(name string) (b store.Bot, fit error, err error) {
@@ -91,6 +95,11 @@ func start(e *env, f *flags) int {
 	if fit != nil {
 		return out.Fail("run.start", fmt.Errorf("bot %s does not fit its exchange: %w; remove it and run `cuwan bot add` again", bot.Name, fit), 1)
 	}
+	var twin string
+	_ = e.st.View(func(s *store.State) error { twin, _ = caseTwin(s, bot.Name); return nil })
+	if twin != "" {
+		return out.Fail("run.start", fmt.Errorf("bots %q and %q differ only in case and would share one lock on macOS; remove one of them with `cuwan bot rm`", bot.Name, twin), 1)
+	}
 	x, drv, err := e.driver(bot.Exchange)
 	if err != nil {
 		return out.Fail("run.start", err, 1)
@@ -135,6 +144,11 @@ func start(e *env, f *flags) int {
 	// while the grid is placed or a run is resumed.
 	sig, stopSignals := loopSignals()
 	defer stopSignals()
+	// `run stop` finds this process by the ID in the lock, so it reaches the
+	// start too, not only the loop.
+	if err := markLoop(e.dir, bot.Name); err != nil {
+		return out.Fail("run.start", fmt.Errorf("cannot write this process's ID for `run stop`: %w; nothing was placed or cancelled", err), 1)
+	}
 
 	var prev store.Runtime
 	had := false
@@ -157,23 +171,32 @@ func start(e *env, f *flags) int {
 		return halt(e, &bot, drv, rt, "the grid could not be placed: "+err.Error())
 	}
 	if err := e.audit("run.start", map[string]any{"bot": bot.Name, "orders": len(rt.Orders)}); err != nil {
-		return out.Fail("run.start", err, 1)
+		return halt(e, &bot, drv, rt, "the audit log could not be written after the grid was placed: "+err.Error())
 	}
 	out.Print(os.Stdout, "run.start", map[string]any{"name": bot.Name, "orders": len(rt.Orders), "resumed": false},
 		fmt.Sprintf("started %s with %d orders; the loop runs until you stop it", bot.Name, len(rt.Orders)))
 	return startLoop(e, &bot, drv, rt, sig)
 }
 
-// resume takes over a running runtime by client order ID.
+// resume takes over a running runtime by client order ID. A resume that
+// fails halts the bot: its orders are on the exchange, and nothing would
+// watch them.
 func resume(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, sig <-chan os.Signal) int {
+	if rt.Status != "running" {
+		return out.Fail("run.start", fmt.Errorf("bot %s is %s; only a running bot resumes; run `cuwan run stop %s` first", bot.Name, rt.Status, bot.Name), 1)
+	}
 	if err := live.Resume(context.Background(), bot, drv, rt, e.saver(rt)); err != nil {
-		return out.Fail("run.start", fmt.Errorf("%w; run `cuwan run stop %s` first", err, bot.Name), 1)
+		reason := "the resume failed: " + err.Error()
+		if s := caught(sig); s != nil {
+			reason = "the start " + s.Error() + " while it resumed the run, and " + reason
+		}
+		return halt(e, bot, drv, rt, reason)
 	}
 	if err := caught(sig); err != nil {
 		return halt(e, bot, drv, rt, "the start "+err.Error()+" while it resumed the run")
 	}
 	if err := e.audit("run.resume", map[string]any{"bot": bot.Name, "orders": len(rt.Orders)}); err != nil {
-		return out.Fail("run.start", err, 1)
+		return halt(e, bot, drv, rt, "the audit log could not be written after the run was resumed: "+err.Error())
 	}
 	out.Print(os.Stdout, "run.start", map[string]any{"name": bot.Name, "orders": len(rt.Orders), "resumed": true},
 		fmt.Sprintf("resumed %s with %d orders, found again by client order ID", bot.Name, len(rt.Orders)))
@@ -211,9 +234,6 @@ func dryRun(bot *store.Bot, mid float64) int {
 // the process) halts the bot: its orders are cancelled first. Nothing else
 // from outside ends the loop.
 func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, sig <-chan os.Signal) int {
-	if err := live.MarkLoop(e.dir, bot.Name); err != nil {
-		return halt(e, bot, drv, rt, "cannot write the loop's process ID for `run stop`: "+err.Error())
-	}
 	tick := time.NewTicker(runEvery)
 	defer tick.Stop()
 	ctx := context.Background()
@@ -263,21 +283,26 @@ func caught(sig <-chan os.Signal) error {
 	}
 }
 
-// halt cancels what it can, marks the bot halted, and tells a person.
+// halt cancels what it can, marks the bot halted, and tells a person. When
+// the cuwan folder cannot be written, the cancels still go out, but the
+// halted status is not stored; the alert says so.
 func halt(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, reason string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), haltWait)
 	defer cancel()
 	if err := live.CancelAll(ctx, bot, drv, rt, e.saver(rt)); err != nil {
-		reason += "; cancelling also failed: " + err.Error()
+		reason += "; " + err.Error()
 	}
 	rt.Status = "halted"
 	if rt.Meta == nil {
 		rt.Meta = map[string]string{}
 	}
 	rt.Meta["halt_reason"] = reason
-	_ = e.saver(rt)()
+	if err := e.saver(rt)(); err != nil {
+		reason += "; the halted status could not be saved in the cuwan folder (" + err.Error() + "), so `cuwan run status` may still show it running"
+	}
 	_ = e.audit("run.halt", map[string]any{"bot": bot.Name, "reason": reason})
-	alert(bot.Name, "HALTED: "+reason+"; check open orders and positions on the venue")
+	reason += "; check the bot's open orders and position on the exchange"
+	alert(bot.Name, "HALTED: "+reason)
 	return out.Fail("run.loop", fmt.Errorf("bot %s halted: %s", bot.Name, reason), 1)
 }
 
@@ -383,8 +408,8 @@ func takeOver(dir, bot string) (*live.Lock, error) {
 		if signalled {
 			continue
 		}
-		// A loop that is still starting has not written its ID yet, and
-		// another `run stop` holds the lock without one: look again.
+		// `run start` names its process right after it takes the lock, and
+		// another `run stop` holds the lock without an ID: look again.
 		if pid, ok := live.LoopPID(dir, bot); ok {
 			if err := signalLoop(pid); err != nil {
 				return nil, fmt.Errorf("cannot signal the running loop: %w; nothing was cancelled", err)
@@ -395,5 +420,5 @@ func takeOver(dir, bot string) (*live.Lock, error) {
 	if signalled {
 		return nil, fmt.Errorf("the running loop did not let go within %s; run `cuwan run status %s` to see what it cancelled", stopWait, bot)
 	}
-	return nil, fmt.Errorf("the bot's lock stayed taken for %s with no loop's process ID in it: a loop may still be starting, or another `cuwan run stop` runs; nothing was cancelled, try again in a moment", stopWait)
+	return nil, fmt.Errorf("the bot's lock stayed taken for %s with no process ID in it: another `cuwan run stop` may be running; nothing was cancelled, try again in a moment", stopWait)
 }

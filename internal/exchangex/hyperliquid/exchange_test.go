@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 
 	"github.com/sgnd/cuwan/internal/exchangex"
+	"github.com/sgnd/cuwan/internal/live"
+	"github.com/sgnd/cuwan/internal/store"
 )
 
 // testKey is a throwaway key for tests, not a real wallet.
@@ -29,6 +32,7 @@ type venue struct {
 	reply  func(action map[string]any) any
 	bodies []map[string]any
 	raw    []string
+	status map[string]string // oid -> the order's status, as /info orderStatus answers it
 }
 
 func newVenue(t *testing.T) (*venue, *Driver) {
@@ -45,6 +49,17 @@ func newVenue(t *testing.T) (*venue, *Driver) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"universe": []map[string]any{{"name": "BTC", "szDecimals": 5}, {"name": "ETH", "szDecimals": 4}}})
 			case "userRole":
 				_ = json.NewEncoder(w).Encode(v.role)
+			case "orderStatus":
+				oid := fmt.Sprint(body["oid"])
+				st, ok := v.status[oid]
+				if !ok {
+					_ = json.NewEncoder(w).Encode(map[string]any{"status": "unknownOid"})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": "order", "order": map[string]any{
+					"order":  map[string]any{"coin": "BTC", "side": "B", "limitPx": "90", "sz": "0.01", "origSz": "0.01", "oid": body["oid"]},
+					"status": st,
+				}})
 			}
 			return
 		}
@@ -313,14 +328,97 @@ func TestNonceSavedBeforeUse(t *testing.T) {
 	}
 }
 
-// If the nonce cannot be saved, nothing is signed and nothing is sent.
+// If the nonce cannot be saved, no order and no leverage change is signed
+// or sent.
 func TestNonceSaveFailureSendsNothing(t *testing.T) {
 	v, d := newVenue(t)
-	v.reply = statuses("success")
+	v.reply = statuses(map[string]any{"resting": map[string]any{"oid": 77}})
 	d.cfg.Nonce = (&nonceBook{fail: errors.New("disk full")}).next
-	err := d.CancelOrder(context.Background(), "BTC", "1", "")
+	_, err := d.PlaceOrder(context.Background(), exchangex.PlaceReq{Symbol: "BTC", Side: "buy", Price: 90, Qty: 0.5})
 	if err == nil || !strings.Contains(err.Error(), "disk full") || len(v.bodies) != 0 {
-		t.Fatalf("err %v, %d requests sent", err, len(v.bodies))
+		t.Fatalf("order: err %v, %d requests sent", err, len(v.bodies))
+	}
+	err = d.SetLeverage(context.Background(), "BTC", 5)
+	if err == nil || !strings.Contains(err.Error(), "disk full") || len(v.bodies) != 0 {
+		t.Fatalf("leverage: err %v, %d requests sent", err, len(v.bodies))
+	}
+}
+
+// A cancel goes out even when its nonce cannot be saved, so a halt can
+// still cancel a bot's orders when the cuwan folder cannot be written. Each
+// such cancel gets a nonce above every one this driver sent.
+func TestCancelGoesOutWhenItsNonceCannotBeSaved(t *testing.T) {
+	v, d := newVenue(t)
+	v.reply = statuses("success")
+	book := &nonceBook{}
+	saved := 0
+	d.cfg.Nonce = func(key string, now uint64) (uint64, error) {
+		if saved++; saved > 1 {
+			return 0, errors.New("disk full")
+		}
+		return book.next(key, now+60_000) // a saved nonce a minute ahead of the clock
+	}
+	for i := 0; i < 3; i++ {
+		if err := d.CancelOrder(context.Background(), "BTC", "1", ""); err != nil {
+			t.Fatalf("cancel %d: %v", i, err)
+		}
+	}
+	sent := sentNonces(v)
+	if len(sent) != 3 {
+		t.Fatalf("%d cancels sent, want 3", len(sent))
+	}
+	for i := 1; i < len(sent); i++ {
+		if sent[i] <= sent[i-1] {
+			t.Fatalf("nonce %d after %d: %v", sent[i], sent[i-1], sent)
+		}
+	}
+}
+
+// A halt on Hyperliquid with a cuwan folder that cannot be written after
+// its first save: live.CancelAll, through this driver, still cancels every
+// order of the bot, and says the cancels were not recorded.
+func TestCancelAllWithAFolderThatCannotBeWritten(t *testing.T) {
+	v, d := newVenue(t)
+	v.reply = statuses("success")
+	rt := &store.Runtime{Bot: "g", Status: "running"}
+	v.status = map[string]string{}
+	for i := 1; i <= 5; i++ {
+		oid := fmt.Sprint(i)
+		rt.Orders = append(rt.Orders, store.Order{ClientOID: "cw" + oid, ExchangeID: oid, Side: "buy", Price: 90, Qty: 0.01, Status: "open"})
+		v.status[oid] = "open"
+	}
+	v.reply = func(action map[string]any) any {
+		for _, c := range action["cancels"].([]any) {
+			v.status[c.(map[string]any)["o"].(json.Number).String()] = "canceled"
+		}
+		return map[string]any{"statuses": []any{"success"}}
+	}
+	readOnly := errors.New("the cuwan folder is read-only")
+	writes := 0
+	write := func() error { // one store: nonces and the runtime fail alike
+		if writes++; writes > 1 {
+			return readOnly
+		}
+		return nil
+	}
+	book := &nonceBook{}
+	d.cfg.Nonce = func(key string, now uint64) (uint64, error) {
+		if err := write(); err != nil {
+			return 0, err
+		}
+		return book.next(key, now)
+	}
+	err := live.CancelAll(context.Background(), &store.Bot{Name: "g", Symbol: "BTC"}, d, rt, write)
+	if err == nil || !errors.Is(err, readOnly) {
+		t.Fatalf("error %v, want the save failure", err)
+	}
+	if len(v.bodies) != 5 {
+		t.Fatalf("%d cancels sent, want 5", len(v.bodies))
+	}
+	for _, o := range rt.Orders {
+		if o.Status != "canceled" || v.status[o.ExchangeID] != "canceled" {
+			t.Errorf("%s: runtime %s, venue %s", o.ClientOID, o.Status, v.status[o.ExchangeID])
+		}
 	}
 }
 

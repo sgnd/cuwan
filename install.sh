@@ -8,9 +8,10 @@
 # Install one version with CUWAN_VERSION=v0.1.0.
 #
 # A release is installed only when its checksums.txt is signed with the
-# cuwan project's key (checksums.txt.sig), names the version asked for, and
-# the archive matches it. The check needs OpenSSL 3 or perl; a computer with
-# neither installs nothing. To check as well that an archive was built by
+# cuwan project's key (checksums.txt.sig), names the version asked for (or,
+# without one, the tag of the newest release), and the archive matches it.
+# The check needs OpenSSL 3 or perl, and sha256sum or shasum; a computer
+# without them installs nothing. To check as well that an archive was built by
 # the cuwan release workflow, download it and run
 # `gh attestation verify FILE --repo sgnd/cuwan` (see SECURITY.md).
 set -eu
@@ -57,6 +58,11 @@ fi
 for tool in curl tar; do
   command -v "$tool" >/dev/null 2>&1 || { echo "The installer needs $tool. Install it, then run the line again." >&2; exit 1; }
 done
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+  echo "The installer checks the download against checksums.txt and needs sha256sum or shasum for that. This computer has neither, so nothing was installed." >&2
+  echo "Install one (sha256sum is in the package coreutils, shasum in perl), then run the line again." >&2
+  exit 1
+fi
 
 if [ -n "${CUWAN_INSTALL_DIR:-}" ]; then
   dir="$CUWAN_INSTALL_DIR"
@@ -76,8 +82,7 @@ else
 fi
 
 file="cuwan_${os}_${arch}.tar.gz"
-base="https://github.com/$REPO/releases/latest/download"
-# v: the version asked for; empty: the newest release
+# v: the version to install, asked for or the newest release's tag
 v=
 if [ -n "${CUWAN_VERSION:-}" ]; then
   case "$CUWAN_VERSION" in
@@ -87,16 +92,51 @@ if [ -n "${CUWAN_VERSION:-}" ]; then
     v*) v=$CUWAN_VERSION ;;
     *) v=v$CUWAN_VERSION ;;
   esac
-  base="https://github.com/$REPO/releases/download/$v"
 fi
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/cuwan-install.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
-prev=$(command -v cuwan 2>/dev/null || true)
 
 # fetch URL FILE: download over HTTPS only, redirects included
 fetch() {
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$2" "$1"
 }
+
+# The newest release is looked up once, by the tag its page has, and every
+# file comes from that tag; check_version then holds the signed version
+# line to it, so the signed files of an older release cannot pass as the
+# newest.
+if [ -z "$v" ]; then
+  rc=0
+  page=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || rc=$?
+  # curl ends with 22 when the address answers 404: there is no release
+  # yet, as when it leads to the release list
+  if [ "$rc" -eq 22 ]; then
+    page=
+  elif [ "$rc" -ne 0 ]; then
+    echo "Could not look up the newest cuwan release. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
+    exit 1
+  fi
+  case "$page" in
+    */releases/tag/*) ;;
+    *)
+      echo "There is no cuwan release for $os/$arch to download yet. See https://github.com/$REPO/releases" >&2
+      echo "$source_hint" >&2
+      exit 1 ;;
+  esac
+  v=${page##*/releases/tag/}
+  # the release workflow publishes vX.Y.Z tags only
+  case "$v" in
+    *[!v0-9.]* | v*v* | *..* | *.) v_ok= ;;
+    v[0-9]*.[0-9]*.[0-9]*) v_ok=yes ;;
+    *) v_ok= ;;
+  esac
+  if [ -z "$v_ok" ]; then
+    echo "The newest cuwan release has the tag $v, which is not a cuwan version; nothing was installed. See https://github.com/$REPO/releases" >&2
+    exit 1
+  fi
+fi
+base="https://github.com/$REPO/releases/download/$v"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/cuwan-install.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+prev=$(command -v cuwan 2>/dev/null || true)
 
 # get URL FILE: download, or say in words why not
 get() {
@@ -104,18 +144,16 @@ get() {
   fetch "$1" "$2" || rc=$?
   [ "$rc" -eq 0 ] && return 0
   # curl ends with 22 when the release has no such file
-  if [ "$rc" -eq 22 ] && [ -n "$v" ]; then
+  if [ "$rc" -eq 22 ]; then
     echo "There is no cuwan $v for $os/$arch. See https://github.com/$REPO/releases" >&2
-  elif [ "$rc" -eq 22 ]; then
-    echo "There is no cuwan release for $os/$arch to download yet. See https://github.com/$REPO/releases" >&2
-    echo "$source_hint" >&2
   else
     echo "Could not download cuwan. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
   fi
   exit 1
 }
 
-# sha256_of FILE: the sha256 of FILE, in hex
+# sha256_of FILE: the sha256 of FILE, in hex (one of the two tools is
+# here: checked at the start)
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1
@@ -254,10 +292,9 @@ check_signature() {
   exit 1
 }
 
-# check_version: stop unless the signed checksums.txt is the release asked
-# for: its first line names that version (any version for the newest).
-# Without this the signed files of an older release, put under a newer
-# tag, would install.
+# check_version: stop unless the signed checksums.txt is the release of
+# tag v: its first line names that version. Without this the signed files
+# of an older release, put under a newer tag, would install.
 check_version() {
   # shellcheck disable=SC2046 # the line's words, one argument each
   set -- $(head -n 1 "$tmp/checksums.txt" | tr -d '\r')
@@ -265,7 +302,7 @@ check_version() {
     echo "This release does not name its version, though every signed release does; $refused" >&2
     exit 1
   fi
-  if [ -n "$v" ] && [ "$2" != "$v" ]; then
+  if [ "$2" != "$v" ]; then
     echo "The release under $v holds cuwan $2; $refused" >&2
     exit 1
   fi
