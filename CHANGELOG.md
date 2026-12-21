@@ -12,11 +12,17 @@ its highlights; the sections below them give the details. Versions follow
 - `run start`, `run stop`, `bot rm` and `secret rm` ask a person every
   time: in a window on macOS, at the terminal on Linux. Their `--yes` flag
   is removed.
-- Ctrl-C, a closed terminal, `run stop` or any other signal now cancels a
-  live bot's orders before its loop ends, and marks the bot halted; its
-  position stays open. Run `cuwan run stop NAME` (with `--flatten` to close
-  the position) before you start it again. A halted bot is not resumed by
-  `run start`. SECURITY.md lists every way a loop ends.
+- Ctrl-C (SIGINT), a closed terminal (SIGHUP), SIGTERM and `run stop` now
+  cancel a live bot's orders, where the exchange answers within 30 seconds,
+  and mark the bot halted; its position stays open. This holds from the
+  moment `run start` holds the bot's lock, also while it places the grid or
+  resumes. Run `cuwan run stop NAME` (with `--flatten` to close the
+  position) before you start it again. A halted bot is not resumed by
+  `run start`. After `kill -9`, SIGQUIT or a crash the orders stay on the
+  exchange and `run start` resumes the run. SECURITY.md lists every way a
+  loop ends.
+- Cancelling a bot's orders goes on after one cancel fails; the error, and
+  a halt's alert, name every order that was not cancelled.
 
 ### Fixed
 

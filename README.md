@@ -66,15 +66,18 @@ When the price leaves the range, `--on-exit pause` (the default) waits,
 `stop` flattens and stops, and `trail` moves the range. `--take-profit` and
 `--stop-loss` flatten and stop.
 
-Ctrl-C or any other signal ends the loop: it cancels the bot's orders
-first, marks the bot halted and leaves the position open. Run `cuwan run
-stop NAME` before you start it again; `--flatten` also closes the bot's own
-position. `cuwan run stop` ends a running loop the same way, then marks the
-bot stopped. When the process dies without a signal (`kill -9`, a crash, a
-power loss), its orders stay on the exchange, and `cuwan run start` resumes
-the same run by client order ID. The table in
-[SECURITY.md](SECURITY.md#what-ends-a-live-loop) lists every way a loop
-ends and what each leaves on the exchange.
+Ctrl-C (SIGINT), a closed terminal (SIGHUP) or SIGTERM ends a live run,
+also while `cuwan run start` still places the grid or resumes: cuwan
+cancels the bot's orders first, where the exchange answers within 30
+seconds, marks the bot halted and leaves the position open. The alert names
+any order it could not cancel. Run `cuwan run stop NAME` before you start
+it again; `--flatten` also closes the bot's own position. `cuwan run stop`
+ends a running loop with SIGTERM, then cancels what is left and marks the
+bot stopped. When the process dies without one of those three signals
+(`kill -9`, SIGQUIT from `Ctrl-\`, a crash, a power loss), its orders stay
+on the exchange, and `cuwan run start` resumes the same run by client
+order ID. The table in [SECURITY.md](SECURITY.md#what-ends-a-live-loop)
+lists every way a loop ends and what each leaves on the exchange.
 
 ## Safety
 
