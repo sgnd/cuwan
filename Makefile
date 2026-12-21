@@ -25,13 +25,13 @@ testnet: ## Testnet round trips; each runs only with its keys set (see the test 
 	CGO_ENABLED=0 go test -count=1 -run Testnet -v ./internal/exchangex/binance ./internal/exchangex/hyperliquid
 
 lint: ## gofmt check and go vet
-	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; echo "run gofmt -w cmd internal"; exit 1; }
+	@test -z "$$(gofmt -l cmd internal scripts)" || { gofmt -l cmd internal scripts; echo "run gofmt -w cmd internal scripts"; exit 1; }
 	CGO_ENABLED=0 go vet ./...
 
 security: ## Known vulnerabilities in the code and its modules (govulncheck)
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-dist: ## Build release archives and checksums for macOS and Linux into ./dist
+dist: ## Build release archives and checksums.txt for macOS and Linux into ./dist
 	rm -rf dist && mkdir -p dist
 	@for p in $(PLATFORMS); do \
 	  os=$${p%/*}; arch=$${p#*/}; name=cuwan_$${os}_$${arch}; \
@@ -44,7 +44,8 @@ dist: ## Build release archives and checksums for macOS and Linux into ./dist
 	@expected=$$(set -- $(PLATFORMS); echo $$#); \
 	got=$$(ls dist/*.tar.gz 2>/dev/null | wc -l | tr -d ' '); \
 	[ "$$got" = "$$expected" ] || { echo "dist: expected $$expected archives, got $$got"; exit 1; }
-	cd dist && (sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz) > checksums.txt
+	@# the first line names the release, so its signature covers the version
+	cd dist && { echo "cuwan-release $(VERSION) $$(date -u +%Y-%m-%d)"; sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
 
 clean: ## Remove build output
 	rm -rf bin/ dist/
