@@ -56,6 +56,7 @@ type Driver struct {
 	mu     sync.Mutex
 	assets map[string]int // coin -> index in meta.universe
 	sg     *signer
+	sent   uint64 // the highest nonce this driver sent
 }
 
 // wallet returns the signer for the secret key.
@@ -106,25 +107,43 @@ func (d *Driver) asset(ctx context.Context, coin string) (int, error) {
 // nonce is the time in ms, strictly increasing. It is saved (cfg.Nonce)
 // before the request that uses it, per signer address and network, so it
 // survives a restart and is shared by processes on one cuwan folder.
-func (d *Driver) nonce(sg *signer) (uint64, error) {
+//
+// When it cannot be saved (the cuwan folder cannot be written), only a
+// cancel still goes out (cancel true), with the time in ms above every
+// nonce this driver sent; any other request is not sent. A halt then still
+// cancels the bot's orders. An unsaved nonce can repeat one that another
+// process used, or that a later request gets: the venue refuses a nonce it
+// has seen, so at worst that one request is refused and the caller reports
+// it, which fails safe.
+func (d *Driver) nonce(sg *signer, cancel bool) (uint64, error) {
 	net := "mainnet"
 	if d.cfg.Testnet {
 		net = "testnet"
 	}
-	n, err := d.cfg.Nonce("hyperliquid-"+net+"-"+sg.addr, uint64(time.Now().UnixMilli()))
-	if err != nil {
+	now := uint64(time.Now().UnixMilli())
+	n, err := d.cfg.Nonce("hyperliquid-"+net+"-"+sg.addr, now)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case err == nil:
+	case cancel:
+		n = max(now, d.sent+1)
+	default:
 		return 0, fmt.Errorf("hyperliquid: save nonce: %w", err)
 	}
+	d.sent = max(d.sent, n)
 	return n, nil
 }
 
 // exchange signs and posts an L1 action, then decodes response.data.
-func (d *Driver) exchange(ctx context.Context, action omap, data any) error {
+// cancel says the action is a cancel, which goes out also when its nonce
+// cannot be saved (see nonce).
+func (d *Driver) exchange(ctx context.Context, action omap, data any, cancel bool) error {
 	sg, err := d.wallet()
 	if err != nil {
 		return err
 	}
-	n, err := d.nonce(sg)
+	n, err := d.nonce(sg, cancel)
 	if err != nil {
 		return err
 	}
@@ -347,7 +366,7 @@ func (d *Driver) PlaceOrder(ctx context.Context, req exchangex.PlaceReq) (exchan
 	var st struct {
 		Statuses []json.RawMessage `json:"statuses"`
 	}
-	if err := d.exchange(ctx, omap{{"type", "order"}, {"orders", []any{w}}, {"grouping", "na"}}, &st); err != nil {
+	if err := d.exchange(ctx, omap{{"type", "order"}, {"orders", []any{w}}, {"grouping", "na"}}, &st, false); err != nil {
 		return exchangex.Order{}, err
 	}
 	if len(st.Statuses) != 1 {
@@ -409,7 +428,7 @@ func (d *Driver) CancelOrder(ctx context.Context, symbol, orderID, clientOID str
 	var st struct {
 		Statuses []json.RawMessage `json:"statuses"`
 	}
-	if err := d.exchange(ctx, action, &st); err != nil {
+	if err := d.exchange(ctx, action, &st, true); err != nil {
 		return err
 	}
 	for _, raw := range st.Statuses {
@@ -436,7 +455,7 @@ func (d *Driver) SetLeverage(ctx context.Context, symbol string, lev float64) er
 		return fmt.Errorf("hyperliquid: leverage must be a whole number, got %v", lev)
 	}
 	// cuwan uses cross margin; NetSize and the preventive close assume it.
-	return d.exchange(ctx, omap{{"type", "updateLeverage"}, {"asset", asset}, {"isCross", true}, {"leverage", int(lev)}}, nil)
+	return d.exchange(ctx, omap{{"type", "updateLeverage"}, {"asset", asset}, {"isCross", true}, {"leverage", int(lev)}}, nil, false)
 }
 
 // Permissions proves the secret is an API wallet of the configured account.

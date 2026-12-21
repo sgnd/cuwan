@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,7 +181,7 @@ func TestHaltGivesUpOnAVenueThatDoesNotAnswer(t *testing.T) {
 	}
 	rt := savedRuntime(t)
 	reason := rt.Meta["halt_reason"]
-	if rt.Status != "halted" || !strings.Contains(reason, "cancelling also failed") {
+	if rt.Status != "halted" || !strings.Contains(reason, "5 orders not cancelled") {
 		t.Fatalf("status %q, reason %q", rt.Status, reason)
 	}
 	if len(rt.Orders) != 5 {
@@ -498,4 +499,88 @@ func TestAuditFailureWithOrdersOpenHalts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// When the cuwan folder cannot be written once the grid is placed, the
+// halt still cancels every order of the bot. It cannot store the halted
+// status, so `run status` still says running: the alert says so and sends
+// the person to the exchange.
+func TestHaltWithAFolderThatCannotBeWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	fx := &fakeEx{perms: permsTrade, book: true}
+	home := setup(t, fx)
+	asPerson(t, "y")
+	prev := appendAudit
+	appendAudit = func(s *store.State, rec map[string]any) error {
+		if rec["command"] != "run.start" {
+			return prev(s, rec)
+		}
+		if err := os.Chmod(home, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("fake: the disk is full")
+	}
+	t.Cleanup(func() { appendAudit = prev; _ = os.Chmod(home, 0o700) })
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	code, env := call(t, "run", "start", "g")
+	os.Stderr = stderr
+	_ = w.Close()
+	said, _ := io.ReadAll(r)
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code == 0 {
+		t.Fatalf("exit code 0: %+v", env)
+	}
+	if n := countCalls(fx.calls, "cancel"); n != 5 {
+		t.Errorf("cancels %d, want all 5 grid orders: %v", n, fx.calls)
+	}
+	for _, text := range []string{env.Error, string(said)} {
+		for _, say := range []string{"not recorded", "halted status could not be saved", "may still show it running", "on the exchange"} {
+			if !strings.Contains(text, say) {
+				t.Errorf("%q does not say %q", text, say)
+			}
+		}
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q: the folder could not be written, so it cannot have changed", rt.Status)
+	}
+}
+
+// When `run start` cannot write its process ID into the bot's lock, `run
+// stop` could not reach it: it refuses before it places or cancels
+// anything, and stores no runtime.
+func TestRunStartRefusesWhenItCannotWriteItsProcessID(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	prev := markLoop
+	markLoop = func(string, string) error { return errors.New("fake: the disk is full") }
+	t.Cleanup(func() { markLoop = prev })
+	code, env := call(t, "run", "start", "g")
+	if code == 0 || !strings.Contains(env.Error, "process's ID") || !strings.Contains(env.Error, "nothing was placed or cancelled") {
+		t.Fatalf("exit %d: %+v", code, env)
+	}
+	for _, c := range []string{"place", "cancel", "leverage"} {
+		if n := countCalls(fx.calls, c); n != 0 {
+			t.Errorf("%d %s calls after the refusal: %v", n, c, fx.calls)
+		}
+	}
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.st.View(func(s *store.State) error {
+		if rt, ok := s.Runtimes["g"]; ok {
+			t.Errorf("a runtime was stored: %+v", rt)
+		}
+		return nil
+	})
 }

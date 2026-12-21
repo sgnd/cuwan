@@ -69,8 +69,8 @@ NEEDS_PERSON with the command before any question is asked.
 | What ends it | Who can cause it | What is left on the exchange |
 |---|---|---|
 | The preventive close, or a range exit that stops (`--on-exit stop`, `--take-profit`, `--stop-loss`) | the bot | nothing of the bot's: its orders are cancelled and its position closed |
-| Six failed steps in a row (the exchange or the cuwan folder fails), or a close that fails | the bot | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted |
-| A resume that fails, or an audit entry that cannot be written once the grid is placed or the run resumed | the exchange, or the cuwan folder | the same: its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted |
+| Six failed steps in a row (the exchange or the cuwan folder fails), or a close that fails | the bot | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted (when the cuwan folder cannot be written, see below) |
+| A resume that fails, or an audit entry that cannot be written once the grid is placed or the run resumed | the exchange, or the cuwan folder | the same: its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted (when the cuwan folder cannot be written, see below) |
 | SIGINT (Ctrl-C), SIGHUP (a closed terminal) or SIGTERM (the system stopping the process), from the moment `run start` holds the bot's lock, also while it places the grid or resumes | a person, and any program that runs as you | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted |
 | `cuwan run stop` | a person who says yes | it sends SIGTERM to the loop, as above, also while `run start` places the grid or resumes, then cancels what is left and marks the bot stopped; with `--flatten` it also closes the bot's own position |
 | SIGKILL (`kill -9`), a signal cuwan does not catch such as SIGQUIT (`Ctrl-\`), a crash, a computer that loses power | anything | its orders stay on the exchange and nothing watches them; `cuwan run start` resumes the run |
@@ -78,6 +78,11 @@ NEEDS_PERSON with the command before any question is asked.
 - A cancel that fails does not stop the others. The halt reason and its
   alert name every order that was not cancelled; check those on the
   exchange.
+- When the cuwan folder cannot be written (a full disk, a folder made
+  read-only), a halt still sends every cancel, but cannot record the
+  cancels or the halted status. The alert says so, `cuwan run status` may
+  still show the bot running, and you check the bot's orders and position
+  on the exchange.
 - A program that runs as you can send a signal, as it can end any of your
   programs. Closing the position is not part of it: that is `cuwan run stop
   --flatten`, which asks a person (the table under "The person's yes" says

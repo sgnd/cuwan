@@ -397,12 +397,16 @@ func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *sto
 }
 
 // CancelAll cancels the bot's open and pending orders (pending ones by
-// client order ID) and records any fill that landed before the cancel. A
-// cancel that fails does not stop the others: the error names every order
-// it could not cancel, with the first failure.
+// client order ID) and records any fill that landed before the cancel.
+// Neither a cancel nor a save that fails stops the others: the error names
+// every order it could not cancel, with the first failure, and says when
+// the cancels could not be recorded. A save fails when the cuwan folder
+// cannot be written, and then every later save fails too; stopping there
+// would leave the rest of the orders on the book with nothing watching
+// them. Cancelling again is safe: a cancelled order is never refilled.
 func CancelAll(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
 	var left []string
-	var first error
+	var first, unsaved error
 	for i := range rt.Orders {
 		o := &rt.Orders[i]
 		if o.Status != StatusOpen && o.Status != StatusPending && o.Status != StatusUnknown {
@@ -415,14 +419,21 @@ func CancelAll(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *s
 			}
 			continue
 		}
-		if err := save(); err != nil {
-			return err
+		if err := save(); err != nil && unsaved == nil {
+			unsaved = fmt.Errorf("the cancels that went through are not recorded in the cuwan folder: %w", err)
 		}
 	}
+	var notCancelled error
 	if len(left) > 0 {
-		return fmt.Errorf("%d orders not cancelled (%s): %w", len(left), strings.Join(left, ", "), first)
+		notCancelled = fmt.Errorf("%d orders not cancelled (%s): %w", len(left), strings.Join(left, ", "), first)
 	}
-	return nil
+	switch {
+	case notCancelled != nil && unsaved != nil:
+		return fmt.Errorf("%w; %w", notCancelled, unsaved)
+	case notCancelled != nil:
+		return notCancelled
+	}
+	return unsaved
 }
 
 // cancelOne cancels one order and records what the venue then says of it.

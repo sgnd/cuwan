@@ -612,6 +612,60 @@ func TestCancelAllGoesOnAfterAFailedCancel(t *testing.T) {
 	}
 }
 
+// failsAfterFirst is a saver for a cuwan folder that cannot be written
+// after its first save (a full disk, a folder made read-only).
+func failsAfterFirst() Saver {
+	saves := 0
+	return func() error {
+		saves++
+		if saves > 1 {
+			return errors.New("fake: the cuwan folder is read-only")
+		}
+		return nil
+	}
+}
+
+// A save that fails does not stop the cancels: every order is still
+// cancelled on the venue, and the error says the cancels were not
+// recorded, next to any order the venue did not cancel.
+func TestCancelAllGoesOnAfterAFailedSave(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		t.Run(map[bool]string{false: "every cancel goes through", true: "one cancel refused"}[refused], func(t *testing.T) {
+			b := newBook(100)
+			rt, _, _ := start(t, b, gridBot)
+			left := ""
+			if refused {
+				left = rt.Orders[3].ClientOID
+				b.cancelErr = func(cid string) error {
+					if cid == left {
+						return errors.New("fake: too many requests")
+					}
+					return nil
+				}
+			}
+			err := CancelAll(context.Background(), gridBot, b, rt, failsAfterFirst())
+			if err == nil || !strings.Contains(err.Error(), "read-only") || !strings.Contains(err.Error(), "not recorded") {
+				t.Fatalf("error %v, want one that says the cancels were not recorded", err)
+			}
+			if refused && (!strings.Contains(err.Error(), left) || !strings.Contains(err.Error(), "1 orders not cancelled")) {
+				t.Errorf("error %v, want it to name %s", err, left)
+			}
+			if b.cancels != 5 {
+				t.Errorf("%d cancels sent, want all 5", b.cancels)
+			}
+			for _, o := range rt.Orders {
+				want := StatusCanceled
+				if o.ClientOID == left {
+					want = StatusOpen
+				}
+				if got := b.orders[o.ClientOID].Status; got != want {
+					t.Errorf("%s is %s on the venue, want %s", o.ClientOID, got, want)
+				}
+			}
+		})
+	}
+}
+
 // Review 3, low: CancelAll also cancels orders in an unknown state.
 func TestCancelAllCoversUnknown(t *testing.T) {
 	b := newBook(100)

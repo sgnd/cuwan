@@ -90,12 +90,16 @@ any order it could not cancel. Run `cuwan run stop NAME` before you start
 it again; `--flatten` also closes the bot's own position. `cuwan run stop`
 ends a running loop with SIGTERM, also while `cuwan run start` still places
 the grid or resumes, then cancels what is left and marks the bot stopped.
-A resume that fails, or an audit entry that cannot be written once orders
-are on the exchange, halts the bot the same way. When the process dies without one of those three signals
-(`kill -9`, SIGQUIT from `Ctrl-\`, a crash, a power loss), its orders stay
-on the exchange, and `cuwan run start` resumes the same run by client
-order ID. The table in [SECURITY.md](SECURITY.md#what-ends-a-live-loop)
-lists every way a loop ends and what each leaves on the exchange.
+When the process dies without SIGINT, SIGHUP or SIGTERM (`kill -9`, SIGQUIT
+from `Ctrl-\`, a crash, a power loss), its orders stay on the exchange,
+and `cuwan run start` resumes the same run by client order ID. A resume
+that fails, or an audit entry that cannot be written once orders are on
+the exchange, halts the bot as a signal does. When the cuwan folder cannot
+be written, a halt still sends every cancel, but cannot record the cancels
+or the halt: the alert says so, `cuwan run status` may still show the bot
+running, and you check its orders and position on the exchange. The table
+in [SECURITY.md](SECURITY.md#what-ends-a-live-loop) lists every way a loop
+ends and what each leaves on the exchange.
 
 ## Safety
 

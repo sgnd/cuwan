@@ -29,8 +29,10 @@ its highlights; the sections below them give the details. Versions follow
 - `run stop` reaches a bot while `run start` still places its grid or
   resumes it. A resume that fails, or an audit entry that cannot be
   written once orders are on the exchange, now halts the bot as a signal
-  does. A bot name that differs from another bot's only in case is
-  refused, as the two would share one lock on macOS.
+  does. A halt sends every cancel also when the cuwan folder cannot be
+  written, and its alert says when the halt could not be stored. A bot
+  name that differs from another bot's only in case is refused, as the two
+  would share one lock on macOS.
 - Hyperliquid: the request nonce is saved in the sealed store, per signer
   address and network, before the request is sent. A restart, a second
   cuwan process on the same cuwan folder or a clock that stepped back no
