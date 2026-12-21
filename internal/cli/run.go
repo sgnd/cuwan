@@ -399,7 +399,13 @@ func stop(e *env, name string, flatten bool) int {
 	if err := e.audit("run.stop", map[string]any{"bot": name, "flatten": flatten}); err != nil {
 		return out.Fail("run.stop", err, 1)
 	}
-	out.Print(os.Stdout, "run.stop", map[string]any{"name": name, "flatten": flatten, "net": live.NetSize(&rt)}, "stopped "+name)
+	res := map[string]any{"name": name, "flatten": flatten, "net": live.NetSize(&rt)}
+	text := "stopped " + name
+	if note := live.SoldNote(&bot, &rt); flatten && note != "" {
+		res["note"] = note
+		text += "; " + note
+	}
+	out.Print(os.Stdout, "run.stop", res, text)
 	return 0
 }
 

@@ -23,7 +23,7 @@ func secretSet(args []string) int {
 		return out.Fail("secret.set", errors.New("usage: printf '%s' VALUE | cuwan secret set NAME (the value is read from stdin, never from the command line)"), 2)
 	}
 	name := f.pos[0]
-	if !out.Agent() && isTerminal() {
+	if !out.JSON() && isTerminal() {
 		fmt.Fprint(os.Stderr, "value (then Enter): ")
 	}
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')

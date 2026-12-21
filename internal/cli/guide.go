@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
+	"time"
 
+	"github.com/sgnd/cuwan/internal/exchangex"
 	"github.com/sgnd/cuwan/internal/live"
 	"github.com/sgnd/cuwan/internal/out"
 	"github.com/sgnd/cuwan/internal/store"
@@ -14,7 +18,8 @@ import (
 const guideText = `cuwan agent playbook
 
 1. Set CUWAN_AGENT=1: JSON out, no prompts, a missing yes is an error.
-2. cuwan schema lists every command; cuwan doctor checks the folder and the key store.
+2. cuwan schema lists every command; cuwan doctor checks the folder, the key store
+   and each exchange's clock.
 3. Secrets come from stdin only: printf '%s' "$KEY:$SECRET" | cuwan secret set NAME.
    Output shows [hidden] and [secret:NAME], never a value.
 4. Venues: binance (spot, usdm) live; hyperliquid (perp) on --testnet only.
@@ -56,23 +61,70 @@ func cmdSchema(args []string) int {
 	return 0
 }
 
-// cmdDoctor checks the folder and that the store opens with the key.
+// cmdDoctor checks the folder, that the store opens with the key, and how
+// far each exchange's clock is from this computer's.
 func cmdDoctor(args []string) int {
 	dir, err := home()
 	if err != nil {
 		return out.Fail("doctor", err, 1)
 	}
 	d := map[string]any{"home": dir, "store": "missing (made on the first write)", "key_store": "not checked"}
+	var clockLines []string
 	if store.Exists(dir) {
 		e, err := newEnv()
+		var names []string
 		if err == nil {
-			err = e.st.View(func(*store.State) error { return nil })
+			err = e.st.View(func(s *store.State) error {
+				for name := range s.Exchanges {
+					names = append(names, name)
+				}
+				return nil
+			})
 		}
 		if err != nil {
 			return out.Fail("doctor", fmt.Errorf("the store does not open: %w", err), 1)
 		}
 		d["store"], d["key_store"] = "opens", "ok"
+		sort.Strings(names)
+		clocks := map[string]any{}
+		for _, name := range names {
+			if c, ok := clockOf(e, name); ok {
+				clocks[name] = c
+				clockLines = append(clockLines, fmt.Sprintf("clock of %s: %s", name, c["text"]))
+			}
+		}
+		if len(clocks) > 0 {
+			d["clocks"] = clocks
+		}
 	}
-	out.Print(os.Stdout, "doctor", d, fmt.Sprintf("home: %s\nstore: %s\nkey store: %s", d["home"], d["store"], d["key_store"]))
+	text := fmt.Sprintf("home: %s\nstore: %s\nkey store: %s", d["home"], d["store"], d["key_store"])
+	for _, l := range clockLines {
+		text += "\n" + l
+	}
+	out.Print(os.Stdout, "doctor", d, text)
 	return 0
+}
+
+// clockOf reads how far exchange name's clock is from this computer's,
+// when its driver signs with the venue's time. A clock that cannot be read
+// is named with its error; doctor still succeeds.
+func clockOf(e *env, name string) (map[string]any, bool) {
+	_, drv, err := e.driver(name)
+	var off time.Duration
+	if err == nil {
+		c, ok := drv.(exchangex.Clock)
+		if !ok {
+			return nil, false
+		}
+		off, err = c.ClockOffset(context.Background())
+	}
+	if err != nil {
+		return map[string]any{"error": err.Error(), "text": "not read (" + err.Error() + ")"}, true
+	}
+	off = off.Round(time.Millisecond)
+	text := off.String() + " ahead of this computer"
+	if off < 0 {
+		text = (-off).String() + " behind this computer"
+	}
+	return map[string]any{"offset_ms": off.Milliseconds(), "text": "the venue is " + text + "; cuwan signs with the venue's time"}, true
 }

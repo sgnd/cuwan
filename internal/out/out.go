@@ -19,9 +19,19 @@ type Envelope struct {
 	Meta    map[string]any `json:"meta,omitempty"`
 }
 
-// Agent reports whether the process should avoid prompts and emit JSON.
+// Agent reports whether the process says it is an AI agent (CUWAN_AGENT).
+// The audit log records this; output that is not a terminal does not count,
+// since a person's command can run inside a tool that reads its output.
 func Agent() bool {
-	if v := os.Getenv("CUWAN_AGENT"); v == "1" || strings.EqualFold(v, "true") {
+	v := os.Getenv("CUWAN_AGENT")
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// JSON reports whether output is a JSON envelope and nothing is asked on
+// the terminal: for an agent, and whenever stdout is not a terminal (a
+// script, a pipe, a tool that reads the output).
+func JSON() bool {
+	if Agent() {
 		return true
 	}
 	fi, err := os.Stdout.Stat()
@@ -33,7 +43,7 @@ func Agent() bool {
 
 // Print writes a success envelope (JSON) or plain text lines.
 func Print(w io.Writer, command string, data any, text string) {
-	if Agent() {
+	if JSON() {
 		_ = json.NewEncoder(w).Encode(Envelope{OK: true, Command: command, Data: data})
 		return
 	}
@@ -44,7 +54,7 @@ func Print(w io.Writer, command string, data any, text string) {
 
 // Fail writes an error envelope or stderr message. Returns exit code.
 func Fail(command string, err error, code int, hints ...string) int {
-	if Agent() {
+	if JSON() {
 		_ = json.NewEncoder(os.Stdout).Encode(Envelope{
 			OK: false, Command: command, Error: err.Error(), Hints: hints,
 		})

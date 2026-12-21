@@ -121,10 +121,10 @@ func TestWindowFailureIsNotAPersonsNo(t *testing.T) {
 			fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 			setup(t, fx)
 			onOS(t, "darwin")
-			prevAgent, prevWindow := isAgent, askInWindow
-			isAgent = func() bool { return false }
+			prevScripted, prevWindow := scripted, askInWindow
+			scripted = func() bool { return false }
 			askInWindow = func(string, string) (bool, error) { return false, c.err }
-			t.Cleanup(func() { isAgent, askInWindow = prevAgent, prevWindow })
+			t.Cleanup(func() { scripted, askInWindow = prevScripted, prevWindow })
 			code, e := call(t, "run", "start", "g")
 			if code == 0 || len(fx.calls) != 0 {
 				t.Fatalf("started: %+v %v", e, fx.calls)
