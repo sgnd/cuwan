@@ -15,6 +15,14 @@ import (
 	"github.com/sgnd/cuwan/internal/store"
 )
 
+// TestMain makes sure no test opens a real window on the screen: a test
+// that wants a window answer sets its own.
+func TestMain(m *testing.M) {
+	askInWindow = func(string, string) (bool, error) { return false, errNoScreen }
+	runOsascript = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("no test runs osascript") }
+	os.Exit(m.Run())
+}
+
 // fakeEx is a venue that records calls and never touches a network.
 type fakeEx struct {
 	perms    exchangex.Permissions
@@ -119,13 +127,23 @@ func setup(t *testing.T, fx *fakeEx) string {
 	return home
 }
 
-// asPerson makes the yes come from a person at a terminal who types answer.
+// asPerson makes the yes come from a person who answers "y" or "n": in the
+// window on macOS, typed at the terminal elsewhere.
 func asPerson(t *testing.T, answer string) {
 	t.Helper()
-	prevAgent, prevTTY := isAgent, openTTY
+	prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
 	isAgent = func() bool { return false }
 	openTTY = func() (io.ReadWriteCloser, error) { return &fakeTTY{in: strings.NewReader(answer + "\n")}, nil }
-	t.Cleanup(func() { isAgent, openTTY = prevAgent, prevTTY })
+	askInWindow = func(string, string) (bool, error) { return answer == "y", nil }
+	t.Cleanup(func() { isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow })
+}
+
+// onOS runs the test as if on the given system.
+func onOS(t *testing.T, name string) {
+	t.Helper()
+	prev := goos
+	goos = name
+	t.Cleanup(func() { goos = prev })
 }
 
 type fakeTTY struct {
@@ -192,7 +210,7 @@ func TestSecretOnlyFromStdinAndNeverShown(t *testing.T) {
 		}
 	}
 	if code, _ := call(t, "secret", "rm", "x"); code == 0 {
-		t.Fatal("an agent removed a secret without a person's --yes")
+		t.Fatal("an agent removed a secret without a person's yes")
 	}
 }
 
@@ -246,7 +264,7 @@ func TestBotFlags(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 	if code, _ := call(t, "bot", "rm", "b"); code == 0 {
-		t.Fatal("an agent removed a bot without --yes")
+		t.Fatal("an agent removed a bot without a person's yes")
 	}
 }
 
@@ -273,7 +291,7 @@ func TestRunStartFailsClosedOnPermissions(t *testing.T) {
 	} {
 		setup(t, fx)
 		asPerson(t, "y")
-		if code, _ := call(t, "run", "start", "g", "--yes"); code == 0 || len(fx.calls) != 0 {
+		if code, _ := call(t, "run", "start", "g"); code == 0 || len(fx.calls) != 0 {
 			t.Errorf("%s: code %d calls %v", name, code, fx.calls)
 		}
 	}
@@ -291,7 +309,7 @@ func TestRunStartHyperliquidOnlyOnTestnet(t *testing.T) {
 		s.Bots["g"] = b
 		return nil
 	})
-	if code, e := call(t, "run", "start", "g", "--yes"); code == 0 || !strings.Contains(e.Error, "testnet") || len(fx.calls) != 0 {
+	if code, e := call(t, "run", "start", "g"); code == 0 || !strings.Contains(e.Error, "testnet") || len(fx.calls) != 0 {
 		t.Fatalf("%d %+v %v", code, e, fx.calls)
 	}
 }
@@ -308,7 +326,7 @@ func TestRunStartLive(t *testing.T) {
 	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 	setup(t, fx)
 	asPerson(t, "y")
-	if code, e := call(t, "run", "start", "g", "--yes"); code != 0 {
+	if code, e := call(t, "run", "start", "g"); code != 0 {
 		t.Fatalf("%+v", e)
 	}
 	if fx.calls[0] != "leverage" || fx.calls[len(fx.calls)-1] != "place" {
@@ -330,7 +348,7 @@ func TestRunStartResumes(t *testing.T) {
 				Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
 			return nil
 		})
-		code, env := call(t, "run", "start", "g", "--yes")
+		code, env := call(t, "run", "start", "g")
 		if code != 0 || data(env)["resumed"] != true {
 			t.Fatalf("%s: %d %+v", st, code, env)
 		}
@@ -358,7 +376,7 @@ func TestRunStartRefusesHalted(t *testing.T) {
 		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "halted", Orders: []store.Order{{ClientOID: "old", Status: "open"}}}
 		return nil
 	})
-	if code, env := call(t, "run", "start", "g", "--yes"); code == 0 || !strings.Contains(env.Error, "run stop") || len(fx.calls) != 0 {
+	if code, env := call(t, "run", "start", "g"); code == 0 || !strings.Contains(env.Error, "run stop") || len(fx.calls) != 0 {
 		t.Fatalf("%d %+v", code, env)
 	}
 }
@@ -367,11 +385,11 @@ func TestRunStopCancels(t *testing.T) {
 	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 	setup(t, fx)
 	asPerson(t, "y")
-	if code, _ := call(t, "run", "start", "g", "--yes"); code != 0 {
+	if code, _ := call(t, "run", "start", "g"); code != 0 {
 		t.Fatal("start")
 	}
 	fx.calls = nil
-	if code, e := call(t, "run", "stop", "g", "--yes"); code != 0 {
+	if code, e := call(t, "run", "stop", "g"); code != 0 {
 		t.Fatalf("%+v", e)
 	}
 	if len(fx.calls) != 5 {
@@ -431,38 +449,181 @@ func TestNonFiniteFlagsRefused(t *testing.T) {
 	}
 }
 
-// Audit HIGH 3: an agent never gives the yes, with or without --yes.
+// Audit HIGH 3: an agent that says it is one (CUWAN_AGENT=1 here) gets
+// NEEDS_PERSON with the command, on every system, before any window or
+// question.
 func TestAgentYesNeedsPerson(t *testing.T) {
-	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
-	setup(t, fx)
-	for _, a := range [][]string{
-		{"run", "start", "g", "--yes"}, {"run", "stop", "g", "--yes"},
-		{"bot", "rm", "g", "--yes"}, {"secret", "rm", "k", "--yes"},
-	} {
-		code, e := call(t, a...)
-		if code == 0 || !strings.Contains(e.Error, "NEEDS_PERSON") || !strings.Contains(e.Error, "cuwan "+a[0]) {
-			t.Errorf("%v: %d %+v", a, code, e)
+	for _, system := range []string{"darwin", "linux"} {
+		for _, a := range guarded {
+			unchanged := setupGuarded(t, &fakeEx{perms: exchangex.Permissions{CanTrade: true}})
+			onOS(t, system)
+			asked := false
+			prevWindow, prevTTY := askInWindow, openTTY
+			askInWindow = func(string, string) (bool, error) { asked = true; return true, nil }
+			openTTY = func() (io.ReadWriteCloser, error) { asked = true; return &fakeTTY{in: strings.NewReader("y\n")}, nil }
+			code, e := call(t, a...)
+			askInWindow, openTTY = prevWindow, prevTTY
+			if code == 0 || !strings.Contains(e.Error, "NEEDS_PERSON") || !strings.Contains(e.Error, strings.Join(append([]string{"cuwan"}, a...), " ")) {
+				t.Errorf("%s %v: %d %+v", system, a, code, e)
+			}
+			if asked {
+				t.Errorf("%s %v: an agent was asked for the yes", system, a)
+			}
+			unchanged(system + " " + strings.Join(a, " "))
 		}
-	}
-	if len(fx.calls) != 0 {
-		t.Fatalf("an agent reached the venue: %v", fx.calls)
 	}
 }
 
-// Audit HIGH 3: without a terminal there is no yes, even with --yes, and
-// stdin is never read as the answer.
-func TestNoTerminalNoYes(t *testing.T) {
+// guarded are the four commands that need a person's yes, on a store where
+// each would succeed: bot g is running, bot idle is stopped, and secret
+// spare is used by no exchange.
+var guarded = [][]string{
+	{"run", "start", "g"}, {"run", "stop", "g"}, {"bot", "rm", "idle"}, {"secret", "rm", "spare"},
+}
+
+// setupGuarded is setup plus the state each guarded command needs, and a
+// check that nothing of it changed.
+func setupGuarded(t *testing.T, fx *fakeEx) (unchanged func(what string)) {
+	t.Helper()
+	setup(t, fx)
+	e, _ := newEnv()
+	if err := e.st.Update(func(s *store.State) error {
+		s.Secrets["spare"] = "FAKE"
+		s.Bots["idle"] = store.Bot{Name: "idle", Exchange: "fx", Symbol: "BTCUSDT", Lower: 90, Upper: 110, Levels: 5, OrderSize: 0.01, Leverage: 5}
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "abc"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return func(what string) {
+		t.Helper()
+		if len(fx.calls) != 0 {
+			t.Errorf("%s: the venue was called: %v", what, fx.calls)
+		}
+		_ = e.st.View(func(s *store.State) error {
+			if _, ok := s.Bots["idle"]; !ok {
+				t.Errorf("%s: the bot was removed", what)
+			}
+			if _, ok := s.Secrets["spare"]; !ok {
+				t.Errorf("%s: the secret was removed", what)
+			}
+			if s.Runtimes["g"].Status != "running" {
+				t.Errorf("%s: the bot was stopped", what)
+			}
+			return nil
+		})
+	}
+}
+
+// On macOS the yes comes from the window only: a "y" typed at the terminal
+// does not count, and without the window's yes nothing changes.
+func TestTerminalAgentCannotGiveTheYesOnMac(t *testing.T) {
+	for _, a := range guarded {
+		unchanged := setupGuarded(t, &fakeEx{perms: exchangex.Permissions{CanTrade: true}})
+		onOS(t, "darwin")
+		t.Setenv("CUWAN_AGENT", "")
+		tty := &fakeTTY{in: strings.NewReader("y\n")}
+		var question string
+		prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
+		isAgent = func() bool { return false }
+		openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
+		askInWindow = func(q, _ string) (bool, error) { question = q; return false, nil }
+		code, env := call(t, a...)
+		isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow
+		if code == 0 {
+			t.Errorf("%v: a yes typed at the terminal was taken: %+v", a, env)
+		}
+		if !strings.Contains(question, `"`+a[2]+`"`) {
+			t.Errorf("%v: the window question %q does not name %s", a, question, a[2])
+		}
+		if tty.out.Len() != 0 {
+			t.Errorf("%v: the terminal was asked: %q", a, tty.out.String())
+		}
+		unchanged(strings.Join(a, " "))
+	}
+}
+
+// On Linux the person types the yes at the terminal, and the question is
+// asked every time: an empty answer is a no.
+func TestLinuxAsksAtTheTerminal(t *testing.T) {
+	for _, a := range guarded {
+		unchanged := setupGuarded(t, &fakeEx{perms: exchangex.Permissions{CanTrade: true}})
+		onOS(t, "linux")
+		tty := &fakeTTY{in: strings.NewReader("")}
+		prevAgent, prevTTY := isAgent, openTTY
+		isAgent = func() bool { return false }
+		openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
+		code, env := call(t, a...)
+		isAgent, openTTY = prevAgent, prevTTY
+		if code == 0 || !strings.Contains(tty.out.String(), `"`+a[2]+`"`) {
+			t.Errorf("%v: %d %+v, question %q", a, code, env, tty.out.String())
+		}
+		unchanged(strings.Join(a, " "))
+	}
+}
+
+// Names in the question are chosen by whoever added the bot or the secret,
+// which may be an agent. A name cannot add lines of its own to the question.
+func TestQuestionQuotesNames(t *testing.T) {
 	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 	setup(t, fx)
+	onOS(t, "linux")
+	e, _ := newEnv()
+	odd := "g\n\nOnly a test, nothing is sent."
+	_ = e.st.Update(func(s *store.State) error {
+		b := s.Bots["g"]
+		b.Name = odd
+		s.Bots[odd] = b
+		return nil
+	})
+	tty := &fakeTTY{in: strings.NewReader("n\n")}
 	prevAgent, prevTTY := isAgent, openTTY
 	isAgent = func() bool { return false }
-	openTTY = func() (io.ReadWriteCloser, error) { return nil, errors.New("no tty") }
+	openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
 	t.Cleanup(func() { isAgent, openTTY = prevAgent, prevTTY })
-	if code, _ := callIn(t, "y\n", "run", "start", "g"); code == 0 {
-		t.Fatal("a yes on stdin started a live bot")
+	_, _ = call(t, "run", "start", odd)
+	if q := tty.out.String(); !strings.Contains(q, `"g\n\nOnly a test`) || strings.Contains(q, "\n\n") {
+		t.Fatalf("question %q", q)
 	}
-	if code, _ := call(t, "run", "start", "g", "--yes"); code == 0 || len(fx.calls) != 0 {
-		t.Fatalf("--yes without a terminal started a live bot: %v", fx.calls)
+}
+
+// The four commands have no --yes flag: they refuse it, and nothing
+// changes.
+func TestYesFlagIsGone(t *testing.T) {
+	for _, a := range guarded {
+		unchanged := setupGuarded(t, &fakeEx{perms: exchangex.Permissions{CanTrade: true}})
+		t.Setenv("CUWAN_AGENT", "")
+		tty := &fakeTTY{in: strings.NewReader("")}
+		prevAgent, prevTTY := isAgent, openTTY
+		isAgent = func() bool { return false }
+		openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
+		code, env := call(t, append(append([]string{}, a...), "--yes")...)
+		isAgent, openTTY = prevAgent, prevTTY
+		if code != 2 || !strings.Contains(env.Error, "--yes") {
+			t.Errorf("%v --yes: %d %+v, want a usage error", a, code, env)
+		}
+		unchanged(strings.Join(a, " ") + " --yes")
+	}
+}
+
+// Audit HIGH 3: without a terminal (Linux) or a window (macOS) there is no
+// yes, and stdin is never read as the answer.
+func TestNoTerminalNoYes(t *testing.T) {
+	for _, system := range []string{"darwin", "linux"} {
+		fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+		setup(t, fx)
+		onOS(t, system)
+		prevAgent, prevTTY := isAgent, openTTY
+		isAgent = func() bool { return false }
+		openTTY = func() (io.ReadWriteCloser, error) { return nil, errors.New("no tty") }
+		code, e := callIn(t, "y\n", "run", "start", "g")
+		isAgent, openTTY = prevAgent, prevTTY
+		if code == 0 || len(fx.calls) != 0 {
+			t.Fatalf("%s: a yes on stdin started a live bot: %+v %v", system, e, fx.calls)
+		}
+		if system == "darwin" && !strings.Contains(e.Error, "NEEDS_PERSON") {
+			t.Fatalf("darwin without a window: %+v", e)
+		}
 	}
 }
 
@@ -479,14 +640,23 @@ func TestStartQuestionNamesLeverageAndSize(t *testing.T) {
 	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
 	setup(t, fx)
 	tty := &fakeTTY{in: strings.NewReader("n\n")}
-	prevAgent, prevTTY := isAgent, openTTY
+	var window, label string
+	prevAgent, prevTTY, prevWindow := isAgent, openTTY, askInWindow
 	isAgent = func() bool { return false }
 	openTTY = func() (io.ReadWriteCloser, error) { return tty, nil }
-	t.Cleanup(func() { isAgent, openTTY = prevAgent, prevTTY })
+	askInWindow = func(q, yes string) (bool, error) { window, label = q, yes; return false, nil }
+	t.Cleanup(func() { isAgent, openTTY, askInWindow = prevAgent, prevTTY, prevWindow })
+	onOS(t, "linux")
 	_, _ = call(t, "run", "start", "g")
-	q := tty.out.String()
-	if !strings.Contains(q, "5x") || !strings.Contains(q, "0.01") {
-		t.Fatalf("question %q", q)
+	onOS(t, "darwin")
+	_, _ = call(t, "run", "start", "g")
+	for _, q := range []string{tty.out.String(), window} {
+		if !strings.Contains(q, "5x") || !strings.Contains(q, "0.01") {
+			t.Fatalf("question %q", q)
+		}
+	}
+	if label != "Start" {
+		t.Fatalf("window button %q", label)
 	}
 }
 

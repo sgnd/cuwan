@@ -24,8 +24,8 @@ const guideText = `cuwan agent playbook
    Range exits: --on-exit stop|pause|trail (pause is the default), --take-profit, --stop-loss.
 6. Leverage is capped at 20x. The preventive close before liquidation is always on.
 7. cuwan run start NAME --dry-run is always allowed. A live start, run stop and rm need
-   a person who types the yes at their terminal. An agent gets NEEDS_PERSON with the
-   command to show the person; --yes does not change that.
+   a person's yes: in a window on macOS, typed at the terminal on Linux. An agent gets
+   NEEDS_PERSON with the command to show the person. Never answer that question yourself.
    A futures exchange needs --leverage, a whole number from 1 to 20.
 8. cuwan guide install --project (or --dry-run) adds the skill for agents; the home-wide
    install is for a person.`

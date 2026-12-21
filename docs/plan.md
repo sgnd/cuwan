@@ -44,7 +44,7 @@ On `main`. There is no release yet: build it from source (see the README).
 | Run | `run start --dry-run` shows every order and sends nothing. `run start` places the grid and keeps it full: each filled order gets one counter order. A restarted run finds its orders again by client order ID. `run stop --flatten` cancels the grid and closes the bot's own position. |
 | Guards | Leverage is at most 20x. On futures, a reduce-only close is sent before the liquidation price; on spot, a bot sells back what it bought and stops 5% below its range. Six failed steps in a row halt the bot and cancel its orders. None of these can be turned off. |
 | Read | `orders`, `positions` and `balance` read the exchange. `audit` lists what cuwan did and who asked. |
-| Agents | `CUWAN_AGENT=1` gives JSON. With `CUWAN_AGENT=1`, or without a terminal, an agent gets `NEEDS_PERSON` for a live run. An agent that drives a real terminal looks like a person (a known limit, see SECURITY.md). `guide install` writes the cuwan skill for Claude Code, Codex, Cursor and Gemini CLI; `schema` lists every command. |
+| Agents | `CUWAN_AGENT=1` gives JSON. With `CUWAN_AGENT=1`, or without a terminal, an agent gets `NEEDS_PERSON` for a live run. On macOS the person's yes is given in a window; on Linux an agent that drives a terminal can type it (a known limit, see SECURITY.md). `guide install` writes the cuwan skill for Claude Code, Codex, Cursor and Gemini CLI; `schema` lists every command. |
 | Platforms | macOS and Linux, amd64 and arm64. |
 
 ## Comes next
@@ -54,7 +54,7 @@ In this order.
 | Step | What it adds |
 |---|---|
 | First release | A recorded testnet run on Binance, then the first tagged release, so `install.sh` works. Signed checksums that `install.sh` verifies, as komando does. |
-| A stricter person check | An agent that drives a real terminal is told apart from a person, so a live start cannot be confirmed by an agent. |
+| A stricter person check on Linux | An agent that drives a real terminal is told apart from a person on Linux too, as the window does on macOS, so a live start cannot be confirmed by an agent. |
 | One command structure | The same grammar as komando: `cuwan exchange PROVIDER VERB NAME` for the exchanges you connect, `cuwan NOUN VERB` for cuwan's own things, in one clean change with the skill, AGENTS.md and README. |
 | Try before you risk money | Paper trading on live public prices, a backtest of a grid on past candles, and a profit report per bot (realised, unrealised, fees). |
 | Agents over MCP | A local MCP server over the same commands, with the same guards: live orders still need a person. |

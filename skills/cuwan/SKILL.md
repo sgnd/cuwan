@@ -32,12 +32,13 @@ cuwan run start btc-grid --dry-run        # always allowed; sends nothing
 
 ## Live (a person's yes)
 
-An agent cannot start, stop or remove anything: cuwan answers NEEDS_PERSON with
-the command. Show that command to the person; they run it at their terminal and
-type the yes there.
+Starting, stopping and removing need a person's yes. With `CUWAN_AGENT=1`
+cuwan answers NEEDS_PERSON with the command. Show that command to the person;
+they run it and say yes: in cuwan's window on macOS, at their terminal on
+Linux. Never answer that window or question yourself.
 
 ```bash
-cuwan run start btc-grid                  # the person runs it; it asks them at the terminal
+cuwan run start btc-grid                  # the person runs it; cuwan asks them
 cuwan bot edit btc-grid --on-exit trail --take-profit 120000 --stop-loss 85000   # only while stopped
 cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's own position
 ```
@@ -49,7 +50,7 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 - `cuwan bot add`: add a grid bot; it needs `--order-size` or `--quote-amount`, and on a futures exchange `--leverage`, a whole number from 1 to 20 (range exits: `--on-exit stop|pause|trail`, `--take-profit`, `--stop-loss`)
 - `cuwan bot edit`: change a stopped bot
 - `cuwan bot list`: list bots
-- `cuwan bot rm`: remove a stopped bot (needs a person at the terminal; an agent gets NEEDS_PERSON)
+- `cuwan bot rm`: remove a stopped bot (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan bot show`: show one bot
 - `cuwan doctor`: check the cuwan folder and the key store
 - `cuwan exchange add`: add a venue account with `--live` or `--testnet` (Hyperliquid runs on testnet only)
@@ -59,12 +60,12 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 - `cuwan guide install`: add this skill for Claude Code, Codex, Cursor and Gemini CLI (agents: `--project` or `--dry-run` only)
 - `cuwan orders`: open orders on a venue account
 - `cuwan positions`: positions on a venue account
-- `cuwan run start`: start or resume a live bot in the foreground (needs a person at the terminal; an agent gets NEEDS_PERSON; `--dry-run` sends nothing)
+- `cuwan run start`: start or resume a live bot in the foreground (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON; `--dry-run` sends nothing)
 - `cuwan run status`: a bot's saved runtime
-- `cuwan run stop`: cancel a bot's orders; `--flatten` also closes its own position (needs a person at the terminal; an agent gets NEEDS_PERSON)
+- `cuwan run stop`: cancel a bot's orders; `--flatten` also closes its own position (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan schema`: the command list and the guard values
 - `cuwan secret list`: list secret names
-- `cuwan secret rm`: remove a secret no exchange uses (needs a person at the terminal; an agent gets NEEDS_PERSON)
+- `cuwan secret rm`: remove a secret no exchange uses (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan secret set`: store a secret read from stdin
 - `cuwan secret show`: say whether a secret exists, as [hidden]
 - `cuwan version`: print the version
@@ -73,4 +74,4 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 
 - Max leverage: 20x (clamped; no disable)
 - Preventive close on the mark price, before the liquidation price (docs/design/guard.md); no switch
-- Secrets never appear as raw values in agent JSON (`[hidden]` / `[secret:NAME]`)
+- cuwan never prints a secret value (`[hidden]` / `[secret:NAME]`)

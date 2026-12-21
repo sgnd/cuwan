@@ -89,14 +89,14 @@ func secretShow(args []string) int {
 }
 
 func secretRm(args []string) int {
-	f, err := parse(args, nil, []string{"yes"})
+	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan secret rm NAME [--yes]")
+		_, err = needOne(f, "cuwan secret rm NAME")
 	}
 	if err != nil {
 		return out.Fail("secret.rm", err, 2)
 	}
-	if err := confirm(f, "cuwan secret rm "+f.pos[0], "remove secret "+f.pos[0]+"?"); err != nil {
+	if err := confirm("cuwan secret rm "+f.pos[0], fmt.Sprintf("Remove secret %q?", f.pos[0]), "Remove"); err != nil {
 		return out.Fail("secret.rm", err, 1)
 	}
 	return withEnv("secret.rm", func(e *env) int {

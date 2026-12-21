@@ -12,11 +12,13 @@ you and an AI agent (Claude Code, Codex, Cursor, your own bot) can both
 drive it:
 
 - **Your keys stay in one encrypted file** under `~/.cuwan`, sealed with a
-  key kept in the macOS keychain or the Linux Secret Service. An AI agent
-  sees `[secret:NAME]`, never the value.
+  key kept in the macOS keychain or the Linux Secret Service. cuwan prints
+  `[secret:NAME]` and `[hidden]`, never a value. What each key store
+  protects is in [SECURITY.md](SECURITY.md).
 - **Look before you trade.** `cuwan run start NAME --dry-run` shows every
   order and sends nothing.
-- **Live orders need a person's yes.** cuwan refuses a key that can
+- **Live orders need a person's yes,** given in a window on macOS and at
+  the terminal on Linux. cuwan refuses a key that can
   withdraw, caps leverage at 20x, and closes a position before it nears
   liquidation. The close cannot be turned off.
 - **Readable text for you, JSON for an agent** (`CUWAN_AGENT=1`).
@@ -68,8 +70,22 @@ run by client order ID. When the price leaves the range, `--on-exit pause`
 
 ## Safety
 
-- Live orders, stops and removals need a person, who types the yes at their
-  terminal; an AI agent gets NEEDS_PERSON, with or without `--yes`.
+- `run start`, `run stop`, `bot rm` and `secret rm` ask you every time; no
+  flag skips the question. An agent that sets `CUWAN_AGENT=1` gets
+  NEEDS_PERSON with the command to hand to you.
+- On macOS the question is a window, which an AI agent in a terminal
+  cannot answer. The window guards cuwan's own program only: a program
+  that runs as you can build its own cuwan, and then the keychain window
+  is the last stop. Every cuwan command that opens the store reads the key,
+  `bot list` as much as `run start`, and its keychain window looks the
+  same. Allow a keychain window only for a command you started yourself.
+- On Linux you type the yes at the terminal. An agent that runs as the
+  same user can give that yes and can read the store key, so run agents
+  as another user or in a container when that matters.
+- The window is shown at the Mac's own screen only. Over SSH there is no
+  yes, also for `run stop`. To stop a bot from afar, cancel its orders on
+  the exchange's own site or app, and stop `cuwan` at the Mac later.
+  Stopping `cuwan` alone leaves its orders on the exchange.
 - An exchange says where it trades: `--live` or `--testnet`. A futures
   exchange needs `--leverage`, a whole number from 1 to 20.
 - cuwan refuses a key that can withdraw or transfer funds.
