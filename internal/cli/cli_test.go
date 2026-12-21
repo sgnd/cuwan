@@ -36,6 +36,7 @@ type fakeEx struct {
 	leverage float64
 	book     bool // placed orders stay open on the book until cancelled
 	canceled map[string]bool
+	onPlace  func(n int) // called after the venue took the nth order
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -87,6 +88,9 @@ func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.
 		f.held -= r.Qty
 		return exchangex.Order{ID: r.ClientOID, ClientOID: r.ClientOID, Status: "filled", Filled: r.Qty}, nil
 	}
+	if f.onPlace != nil {
+		f.onPlace(len(f.orders))
+	}
 	if f.fillBuys && r.Side == "buy" {
 		f.held += r.Qty
 		return exchangex.Order{ID: r.ClientOID, ClientOID: r.ClientOID, Status: "filled", Filled: r.Qty}, nil
@@ -128,11 +132,13 @@ func setup(t *testing.T, fx *fakeEx) string {
 	home := t.TempDir()
 	t.Setenv("CUWAN_HOME", home)
 	t.Setenv("CUWAN_AGENT", "1")
-	prevKey, prevOpen, prevLoop := masterKey, openDriver, startLoop
+	prevKey, prevOpen, prevLoop, prevSignals := masterKey, openDriver, startLoop, loopSignals
 	masterKey = func(bool) ([]byte, error) { return make([]byte, 32), nil }
 	openDriver = func(exchangex.Config) (exchangex.Exchange, error) { return fx, nil }
-	startLoop = func(*env, *store.Bot, exchangex.Exchange, *store.Runtime) int { return 0 }
-	t.Cleanup(func() { masterKey, openDriver, startLoop = prevKey, prevOpen, prevLoop })
+	startLoop = func(*env, *store.Bot, exchangex.Exchange, *store.Runtime, <-chan os.Signal) int { return 0 }
+	// No test catches the process's real signals; ownSignals hands a test its own.
+	loopSignals = func() (<-chan os.Signal, func()) { return make(chan os.Signal), func() {} }
+	t.Cleanup(func() { masterKey, openDriver, startLoop, loopSignals = prevKey, prevOpen, prevLoop, prevSignals })
 	e, err := newEnv()
 	if err != nil {
 		t.Fatal(err)

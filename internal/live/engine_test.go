@@ -140,7 +140,7 @@ func start(t *testing.T, b *book, bot *store.Bot) (*store.Runtime, Saver, *[]str
 		log = append(log, fmt.Sprintf("%s:%s", last.ClientOID, last.Status))
 		return nil
 	}
-	if err := PlaceGrid(context.Background(), bot, b, rt, save, b.price); err != nil {
+	if err := PlaceGrid(context.Background(), bot, b, rt, save, b.price, nil); err != nil {
 		t.Fatal(err)
 	}
 	b.placed = nil

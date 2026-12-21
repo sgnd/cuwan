@@ -157,14 +157,21 @@ func place(ctx context.Context, ex exchangex.Exchange, rt *store.Runtime, save S
 	return i, save()
 }
 
-// PlaceGrid places the grid around mid, one order at a time.
-func PlaceGrid(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver, mid float64) error {
+// PlaceGrid places the grid around mid, one order at a time. Before each
+// order it calls stop, when there is one, and returns the error stop gives:
+// the placing then ends between two orders, never inside one.
+func PlaceGrid(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver, mid float64, stop func() error) error {
 	lo, hi := Bounds(bot, rt)
 	prices, err := gridPrices(lo, hi, bot.Levels)
 	if err != nil {
 		return err
 	}
 	for _, px := range prices {
+		if stop != nil {
+			if err := stop(); err != nil {
+				return err
+			}
+		}
 		side := exchangex.SideSell
 		if px < mid {
 			side = exchangex.SideBuy

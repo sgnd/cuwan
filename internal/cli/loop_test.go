@@ -27,11 +27,10 @@ func liveLoop(t *testing.T, fx *fakeEx) (home string, sig chan os.Signal, done c
 	if code, e := call(t, "run", "start", "g"); code != 0 {
 		t.Fatalf("start: %+v", e)
 	}
-	sig = make(chan os.Signal, 1)
-	prevSignals, prevEvery := loopSignals, runEvery
-	loopSignals = func() (<-chan os.Signal, func()) { return sig, func() {} }
+	sig = ownSignals(t)
+	prevEvery := runEvery
 	runEvery = 5 * time.Millisecond
-	t.Cleanup(func() { loopSignals, runEvery = prevSignals, prevEvery })
+	t.Cleanup(func() { runEvery = prevEvery })
 	e, err := newEnv()
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +49,7 @@ func liveLoop(t *testing.T, fx *fakeEx) (home string, sig chan os.Signal, done c
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		code := runLoop(e, &bot, fx, &rt)
+		code := runLoop(e, &bot, fx, &rt, sig)
 		lock.Unlock()
 		done <- code
 	}()
@@ -67,6 +66,17 @@ func liveLoop(t *testing.T, fx *fakeEx) (home string, sig chan os.Signal, done c
 		}
 	})
 	return home, sig, done
+}
+
+// ownSignals hands the signals cuwan catches to the test, so no test sends
+// a real signal to its own process.
+func ownSignals(t *testing.T) chan os.Signal {
+	t.Helper()
+	sig := make(chan os.Signal, 1)
+	prev := loopSignals
+	loopSignals = func() (<-chan os.Signal, func()) { return sig, func() {} }
+	t.Cleanup(func() { loopSignals = prev })
+	return sig
 }
 
 // ended waits for the loop to return.
@@ -123,7 +133,7 @@ func TestFilesInTheFolderDoNotEndTheLoop(t *testing.T) {
 
 // A signal cannot be refused: a person presses Ctrl-C, or the system stops
 // the process. The loop then cancels the bot's orders before it returns and
-// marks the bot halted, so no order waits on the book unguarded and a
+// marks the bot halted, so no order waits on the book unwatched and a
 // person decides with `run stop` what happens to the position.
 func TestSignalCancelsOrdersAndHalts(t *testing.T) {
 	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
@@ -207,5 +217,69 @@ func TestRunStopWithoutLoopSignalsNothing(t *testing.T) {
 	t.Cleanup(func() { signalLoop = prev })
 	if code, e := call(t, "run", "stop", "g"); code != 0 {
 		t.Fatalf("%+v", e)
+	}
+}
+
+// haltedBySignal checks that `run start` ended with an error and left the
+// bot halted by a signal, with none of its orders open.
+func haltedBySignal(t *testing.T, code int) {
+	t.Helper()
+	if code == 0 {
+		t.Error("exit code 0 after a signal")
+	}
+	rt := savedRuntime(t)
+	if rt.Status != "halted" || !strings.Contains(rt.Meta["halt_reason"], "signal") {
+		t.Errorf("status %q, reason %q", rt.Status, rt.Meta["halt_reason"])
+	}
+	for _, o := range rt.Orders {
+		if o.Status == "open" || o.Status == "pending" {
+			t.Errorf("order %s left %s", o.ClientOID, o.Status)
+		}
+	}
+}
+
+// The signals are caught from the moment `run start` holds the bot's lock.
+// Ctrl-C while it places the grid stops the placing, cancels the orders
+// placed so far and halts the bot, as it does once the loop runs.
+func TestSignalWhilePlacingTheGridHalts(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	sig := ownSignals(t)
+	fx.onPlace = func(n int) {
+		if n == 2 {
+			sig <- syscall.SIGINT
+		}
+	}
+	code, _ := call(t, "run", "start", "g")
+	haltedBySignal(t, code)
+	if p, c := countCalls(fx.calls, "place"), countCalls(fx.calls, "cancel"); p != 2 || c != 2 {
+		t.Errorf("placed %d, cancelled %d, want 2 and 2: %v", p, c, fx.calls)
+	}
+}
+
+// A signal before the loop runs also halts a run that `run start` resumes:
+// the orders it found again are cancelled.
+func TestSignalWhileResumingHalts(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Update(func(s *store.State) error {
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "abc"},
+			Orders: []store.Order{{ClientOID: "old", ExchangeID: "old", Status: "open"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sig := ownSignals(t)
+	sig <- syscall.SIGTERM
+	code, _ := call(t, "run", "start", "g")
+	haltedBySignal(t, code)
+	if p, c := countCalls(fx.calls, "place"), countCalls(fx.calls, "cancel"); p != 0 || c != 1 {
+		t.Errorf("placed %d, cancelled %d, want 0 and 1: %v", p, c, fx.calls)
 	}
 }

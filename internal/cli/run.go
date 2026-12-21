@@ -25,8 +25,9 @@ var runEvery = 5 * time.Second
 // maxStepErrors failed steps in a row halt the bot.
 const maxStepErrors = 6
 
-// loopSignals delivers the signals that end a live loop. Tests replace it,
-// so no test sends a real signal to its own process.
+// loopSignals delivers the signals that halt a live bot, from the moment
+// `run start` holds the bot's lock. Tests replace it, so no test sends a
+// real signal to its own process.
 var loopSignals = func() (<-chan os.Signal, func()) {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -129,12 +130,16 @@ func start(e *env, f *flags) int {
 		return out.Fail("run.start", err, 1)
 	}
 	defer lock.Unlock()
+	// From here on a signal halts the bot, its orders cancelled first, also
+	// while the grid is placed or a run is resumed.
+	sig, stopSignals := loopSignals()
+	defer stopSignals()
 
 	var prev store.Runtime
 	had := false
 	_ = e.st.View(func(s *store.State) error { prev, had = s.Runtimes[bot.Name]; return nil })
 	if had && prev.Status != "stopped" {
-		return resume(e, &bot, drv, &prev)
+		return resume(e, &bot, drv, &prev, sig)
 	}
 	if bot.Futures {
 		if err := drv.SetLeverage(ctx, bot.Symbol, live.CapLeverage(bot.Leverage)); err != nil {
@@ -143,7 +148,11 @@ func start(e *env, f *flags) int {
 	}
 	rt := &store.Runtime{Bot: bot.Name, Status: "running", StartedAt: time.Now().UTC(), Meta: map[string]string{}}
 	save := e.saver(rt)
-	if err := live.PlaceGrid(ctx, &bot, drv, rt, save, t.Price); err != nil {
+	err = live.PlaceGrid(ctx, &bot, drv, rt, save, t.Price, func() error { return caught(sig) })
+	if se := (*signalError)(nil); errors.As(err, &se) {
+		return halt(e, &bot, drv, rt, "the start ended by a signal ("+se.sig.String()+") while it placed the grid")
+	}
+	if err != nil {
 		return halt(e, &bot, drv, rt, "the grid could not be placed: "+err.Error())
 	}
 	if err := e.audit("run.start", map[string]any{"bot": bot.Name, "orders": len(rt.Orders)}); err != nil {
@@ -151,20 +160,23 @@ func start(e *env, f *flags) int {
 	}
 	out.Print(os.Stdout, "run.start", map[string]any{"name": bot.Name, "orders": len(rt.Orders), "resumed": false},
 		fmt.Sprintf("started %s with %d orders; the loop runs until you stop it", bot.Name, len(rt.Orders)))
-	return startLoop(e, &bot, drv, rt)
+	return startLoop(e, &bot, drv, rt, sig)
 }
 
-// resume takes over a running or unguarded runtime by client order ID.
-func resume(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime) int {
+// resume takes over a running runtime by client order ID.
+func resume(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, sig <-chan os.Signal) int {
 	if err := live.Resume(context.Background(), bot, drv, rt, e.saver(rt)); err != nil {
 		return out.Fail("run.start", fmt.Errorf("%w; run `cuwan run stop %s` first", err, bot.Name), 1)
+	}
+	if err := caught(sig); err != nil {
+		return halt(e, bot, drv, rt, "the start "+err.Error()+" while it resumed the run")
 	}
 	if err := e.audit("run.resume", map[string]any{"bot": bot.Name, "orders": len(rt.Orders)}); err != nil {
 		return out.Fail("run.start", err, 1)
 	}
 	out.Print(os.Stdout, "run.start", map[string]any{"name": bot.Name, "orders": len(rt.Orders), "resumed": true},
 		fmt.Sprintf("resumed %s with %d orders, found again by client order ID", bot.Name, len(rt.Orders)))
-	return startLoop(e, bot, drv, rt)
+	return startLoop(e, bot, drv, rt, sig)
 }
 
 func dryRun(bot *store.Bot, mid float64) int {
@@ -193,13 +205,11 @@ func dryRun(bot *store.Bot, mid float64) int {
 }
 
 // runLoop steps the engine while this process holds the bot's lock. It
-// ends on a signal, a stop by the guard or an exit, or too many failed
-// steps in a row. A signal (Ctrl-C, `run stop`, the system stopping the
-// process) halts the bot: its orders are cancelled first. Nothing else from
-// outside ends the loop.
-func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime) int {
-	sig, stopSignals := loopSignals()
-	defer stopSignals()
+// ends on a signal from sig, a stop by the guard or an exit, or too many
+// failed steps in a row. A signal (Ctrl-C, `run stop`, the system stopping
+// the process) halts the bot: its orders are cancelled first. Nothing else
+// from outside ends the loop.
+func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, sig <-chan os.Signal) int {
 	if err := live.MarkLoop(e.dir, bot.Name); err != nil {
 		return halt(e, bot, drv, rt, "cannot write the loop's process ID for `run stop`: "+err.Error())
 	}
@@ -233,6 +243,22 @@ func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime) 
 			alert(bot.Name, res.Reason)
 			return 0
 		}
+	}
+}
+
+// signalError is a signal that arrived before the loop ran.
+type signalError struct{ sig os.Signal }
+
+func (e *signalError) Error() string { return "ended by a signal (" + e.sig.String() + ")" }
+
+// caught returns a signalError when a signal has arrived on sig, else nil.
+// It does not wait.
+func caught(sig <-chan os.Signal) error {
+	select {
+	case s := <-sig:
+		return &signalError{s}
+	default:
+		return nil
 	}
 }
 
