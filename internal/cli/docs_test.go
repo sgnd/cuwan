@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,11 +80,56 @@ func TestEveryCommandIsDispatched(t *testing.T) {
 
 func TestChangelogHeading(t *testing.T) {
 	body := repoFile(t, "CHANGELOG.md")
-	if !regexp.MustCompile(`(?m)^## v0\.0\.1 - \d{4}-\d{2}-\d{2}$`).MatchString(body) {
-		t.Fatal("CHANGELOG.md needs a heading `## v0.0.1 - YYYY-MM-DD`")
+	// Every version heading has the form the release workflow reads, so
+	// the next tag finds its notes.
+	all := regexp.MustCompile(`(?m)^## .*$`).FindAllString(body, -1)
+	if len(all) == 0 {
+		t.Fatal("CHANGELOG.md has no version heading")
+	}
+	for _, msg := range changelogHeadingErrors(all) {
+		t.Error(msg)
 	}
 	if regexp.MustCompile(`(?m)^## \[`).MatchString(body) {
 		t.Fatal("CHANGELOG.md has a bracketed heading")
+	}
+}
+
+// changelogHeadingErrors allows `## Unreleased` once, above the first
+// version, and every other heading only as `## vX.Y.Z - YYYY-MM-DD`.
+func changelogHeadingErrors(headings []string) []string {
+	form := regexp.MustCompile(`^## v\d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2}$`)
+	var errs []string
+	for i, h := range headings {
+		if h == "## Unreleased" {
+			if i != 0 {
+				errs = append(errs, "CHANGELOG.md has `## Unreleased` below the top")
+			}
+			continue
+		}
+		if !form.MatchString(h) {
+			errs = append(errs, fmt.Sprintf("CHANGELOG.md heading %q is not `## vX.Y.Z - YYYY-MM-DD`", h))
+		}
+	}
+	return errs
+}
+
+func TestChangelogHeadingCases(t *testing.T) {
+	cases := []struct {
+		name     string
+		headings []string
+		ok       bool
+	}{
+		{"versions", []string{"## v1.0.0 - 2026-12-21", "## v0.0.1 - 2026-11-22"}, true},
+		{"unreleased on top", []string{"## Unreleased", "## v1.0.0 - 2026-12-21"}, true},
+		{"unreleased twice", []string{"## Unreleased", "## Unreleased", "## v1.0.0 - 2026-12-21"}, false},
+		{"unreleased below a version", []string{"## v1.0.0 - 2026-12-21", "## Unreleased"}, false},
+		{"day first", []string{"## v1.0.0 - 21-12-2026"}, false},
+		{"other heading", []string{"## Notes"}, false},
+	}
+	for _, c := range cases {
+		if got := len(changelogHeadingErrors(c.headings)) == 0; got != c.ok {
+			t.Errorf("%s: ok = %v, want %v", c.name, got, c.ok)
+		}
 	}
 }
 
