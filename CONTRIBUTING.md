@@ -95,7 +95,13 @@ not pushed. When the tap's check changes, change that script with it.
 
 The push uses a deploy key that can write to the tap only. Its private
 half is the secret `HOMEBREW_TAP_DEPLOY_KEY` of the environment
-`release`. Nobody edits the formula by hand. To make a new key:
+`release`. Nobody edits the formula by hand. The workflow tries the push
+three times from a fresh clone; when all three fail, the release is out
+but the formula is not. Then write the formula with
+`scripts/homebrew-formula.sh vX.Y.Z checksums.txt` from that release's
+`checksums.txt` and open a pull request on the tap, where its own check
+runs. Push release tags one at a time: two cuwan release runs never
+overlap, but GitHub keeps only one waiting run. To make a new key:
 `ssh-keygen -t ed25519 -N "" -f KEY`, add `KEY.pub` as a deploy key with
 write access on the tap, store `KEY` with
 `gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo sgnd/cuwan --env release < KEY`,

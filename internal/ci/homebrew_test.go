@@ -131,6 +131,12 @@ func TestTheTapCheck(t *testing.T) {
 // and ssh, and the given ruby. It returns the git commands the step ran and
 // whether the step failed.
 func homebrewStep(t *testing.T, ruby string) (gitLog string, failed bool) {
+	return homebrewStepPush(t, ruby, "")
+}
+
+// homebrewStepPush is homebrewStep where pushLine is the fake git's answer
+// to a push (empty: the push succeeds).
+func homebrewStepPush(t *testing.T, ruby, pushLine string) (gitLog string, failed bool) {
 	t.Helper()
 	skipWithoutShell(t)
 	work, bin, tmp := t.TempDir(), t.TempDir(), t.TempDir()
@@ -146,8 +152,9 @@ func homebrewStep(t *testing.T, ruby string) (gitLog string, failed bool) {
 	log := filepath.Join(bin, "git.log")
 	// clone makes the folder; diff --cached --quiet says the formula changed
 	fakeGit := "#!/bin/sh\necho \"$*\" >>" + log + "\n" +
-		"case \"$1\" in clone) mkdir -p \"$5\" ;; diff) exit 1 ;; esac\n"
-	for name, text := range map[string]string{"git": fakeGit, "ruby": ruby, "ssh": "#!/bin/sh\nexit 1\n"} {
+		"[ \"$1\" = -C ] && shift 2\n" +
+		"case \"$1\" in clone) mkdir -p \"$5\" ;; diff) exit 1 ;; push) " + pushLine + " ;; esac\n"
+	for name, text := range map[string]string{"git": fakeGit, "ruby": ruby, "ssh": "#!/bin/sh\nexit 1\n", "sleep": "#!/bin/sh\nexit 0\n"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -177,5 +184,20 @@ func TestTheFormulaIsCheckedBeforeThePush(t *testing.T) {
 	}
 	if strings.Contains(gitLog, "push") || strings.Contains(gitLog, "commit") {
 		t.Errorf("a formula that fails the check was committed or pushed:\n%s", gitLog)
+	}
+}
+
+// A push the tap refuses is tried again from a fresh clone, three times,
+// and then the step fails.
+func TestThePushIsTriedThreeTimes(t *testing.T) {
+	gitLog, failed := homebrewStepPush(t, "#!/bin/sh\nexit 0\n", "exit 1")
+	if !failed {
+		t.Error("the step passed although every push failed")
+	}
+	if n := strings.Count(gitLog, "push origin HEAD:main"); n != 3 {
+		t.Errorf("pushes = %d, want 3:\n%s", n, gitLog)
+	}
+	if n := strings.Count(gitLog, "clone "); n != 3 {
+		t.Errorf("clones = %d, want 3:\n%s", n, gitLog)
 	}
 }

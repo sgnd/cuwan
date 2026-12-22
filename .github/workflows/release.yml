@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 
-# two tags pushed together are released one after the other, so the formula
-# pushes to sgnd/homebrew-tap never race
+# two cuwan release runs never overlap; GitHub keeps only one waiting run
+# per group, so push release tags one at a time
 concurrency:
   group: release
   cancel-in-progress: false
@@ -91,7 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # awk reads every line, so git is not cut off (the shell runs with pipefail)
+          # awk reads every line, so git is not cut off
           highest=$(git tag --list 'v*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !f { print; f = 1 }')
           latest=false
           [ "$highest" = "$GITHUB_REF_NAME" ] && latest=true
@@ -115,13 +115,20 @@ jobs:
           # GitHub's published host key, so the push goes to github.com only
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$hosts"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts -o StrictHostKeyChecking=yes"
-          git clone --depth 1 git@github.com:sgnd/homebrew-tap.git "$RUNNER_TEMP/tap"
-          mkdir -p "$RUNNER_TEMP/tap/Formula"
-          scripts/homebrew-formula.sh "$GITHUB_REF_NAME" dist/checksums.txt >"$RUNNER_TEMP/tap/Formula/cuwan.rb"
-          # a formula that fails the tap's check is never pushed
-          scripts/homebrew-tap-check.sh "$RUNNER_TEMP/tap/Formula/cuwan.rb"
-          cd "$RUNNER_TEMP/tap"
-          git add Formula/cuwan.rb
-          if git diff --cached --quiet; then echo "the formula is already $GITHUB_REF_NAME"; exit 0; fi
-          git -c user.name="cuwan release" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "cuwan $GITHUB_REF_NAME"
-          git push origin HEAD:main
+          # another tool may push to the tap at the same time: start again
+          # from a fresh clone, three times at most
+          for try in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/tap"
+            git clone --depth 1 git@github.com:sgnd/homebrew-tap.git "$RUNNER_TEMP/tap"
+            mkdir -p "$RUNNER_TEMP/tap/Formula"
+            scripts/homebrew-formula.sh "$GITHUB_REF_NAME" dist/checksums.txt >"$RUNNER_TEMP/tap/Formula/cuwan.rb"
+            # a formula that fails the tap's check is never pushed
+            scripts/homebrew-tap-check.sh "$RUNNER_TEMP/tap/Formula/cuwan.rb"
+            git -C "$RUNNER_TEMP/tap" add Formula/cuwan.rb
+            if git -C "$RUNNER_TEMP/tap" diff --cached --quiet; then echo "the formula is already $GITHUB_REF_NAME"; exit 0; fi
+            git -C "$RUNNER_TEMP/tap" -c user.name="cuwan release" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "cuwan $GITHUB_REF_NAME"
+            git -C "$RUNNER_TEMP/tap" push origin HEAD:main && exit 0
+            sleep $((try * 10))
+          done
+          echo "::error::the push to sgnd/homebrew-tap failed three times; see CONTRIBUTING.md, \"The Homebrew formula\""
+          exit 1
