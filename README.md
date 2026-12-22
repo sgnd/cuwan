@@ -58,6 +58,16 @@ arm64):
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | sh
 ```
 
+With Homebrew, on macOS or Linux:
+
+```bash
+brew install sgnd/tap/cuwan
+```
+
+The formula installs the same release archive and checks it against the
+SHA-256 from the release's signed `checksums.txt`; update with
+`brew upgrade cuwan`.
+
 [`install.sh`](install.sh) checks the release's signature and the
 archive's checksum before it installs anything, and refuses on any
 mismatch; it needs OpenSSL 3 or perl, and `sha256sum` or `shasum`, for

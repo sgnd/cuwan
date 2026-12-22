@@ -61,9 +61,11 @@ For maintainers. The [release workflow](.github/workflows/release.yml)
 runs on a tag `vX.Y.Z` that points at a commit on `main`. It runs every
 check of CI again, builds the archives for macOS and Linux (amd64 and
 arm64), signs `checksums.txt`, stores build provenance and publishes the
-release with the tag as its title. It stops before it publishes anything
-when a check fails, the tag is not on `main`, `CHANGELOG.md` has no section
-for the tag, or the signing key is missing (see the next section).
+release with the tag as its title. On the highest version it then writes
+the Homebrew formula (see "The Homebrew formula"). It stops before it
+publishes anything when a check fails, the tag is not on `main`,
+`CHANGELOG.md` has no section for the tag, or the signing key is missing
+(see "The release signing key").
 
 1. In a pull request, rename `## Unreleased` in `CHANGELOG.md` to
    `## vX.Y.Z - YYYY-MM-DD`; the release notes are that section. Merge it.
@@ -77,6 +79,27 @@ for the tag, or the signing key is missing (see the next section).
 4. When the workflow is green, check the release as
    [SECURITY.md](SECURITY.md#check-a-release) says, and install it with the
    line in the README.
+
+## The Homebrew formula
+
+For maintainers. `brew install sgnd/tap/cuwan` reads `Formula/cuwan.rb` in
+[sgnd/homebrew-tap](https://github.com/sgnd/homebrew-tap). The
+[release workflow](.github/workflows/release.yml) writes that file on
+every tag that is the highest version, with
+[`scripts/homebrew-formula.sh`](scripts/homebrew-formula.sh) and the
+`checksums.txt` it has just signed. Before it pushes, it runs
+[`scripts/homebrew-tap-check.sh`](scripts/homebrew-tap-check.sh), the
+same commands as the tap's own Formulae check (valid Ruby, only release
+archives of `sgnd/cuwan`, one SHA-256 per url); a formula that fails is
+not pushed. When the tap's check changes, change that script with it.
+
+The push uses a deploy key that can write to the tap only. Its private
+half is the secret `HOMEBREW_TAP_DEPLOY_KEY` of the environment
+`release`. Nobody edits the formula by hand. To make a new key:
+`ssh-keygen -t ed25519 -N "" -f KEY`, add `KEY.pub` as a deploy key with
+write access on the tap, store `KEY` with
+`gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo sgnd/cuwan --env release < KEY`,
+then delete both files.
 
 ## The release signing key
 
