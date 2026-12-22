@@ -5,6 +5,14 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## Unreleased
+
+### Added
+
+- `brew install sgnd/tap/cuwan` on macOS and Linux. The release workflow
+  writes the formula from the signed `checksums.txt` of every release that
+  is the highest version, checks it, and pushes it to sgnd/homebrew-tap.
+
 ## v1.0.0 - 2026-12-21
 
 The first release of cuwan. v0.0.1 was never released: no tag was made,

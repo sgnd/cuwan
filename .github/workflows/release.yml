@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# two cuwan release runs never overlap; GitHub keeps only one waiting run
+# per group, so push release tags one at a time
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   # every check of CI, run again on the tagged commit
   test:
@@ -54,6 +60,8 @@ jobs:
           curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | sh
           ```
 
+          With Homebrew: `brew install sgnd/tap/cuwan`
+
           Check a download: `gh attestation verify FILE --repo sgnd/cuwan`
           EOF
       # the first line of checksums.txt names the version, so the
@@ -76,7 +84,51 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.gz
+      # only the highest version is the latest release, which install.sh
+      # installs by default: a patch for an older line is not
       - name: Publish the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag --latest
+        run: |
+          # awk reads every line, so git is not cut off
+          highest=$(git tag --list 'v*' --sort=-v:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !f { print; f = 1 }')
+          latest=false
+          [ "$highest" = "$GITHUB_REF_NAME" ] && latest=true
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag --latest="$latest"
+          echo "latest=$latest" >>"$GITHUB_OUTPUT"
+      # the formula in sgnd/homebrew-tap follows the latest release; its
+      # SHA-256 lines come from the checksums.txt this job just signed. It
+      # passes the tap's own Formulae check before the push, and the deploy
+      # key can write to that one repository only
+      # (CONTRIBUTING.md, "The Homebrew formula")
+      - name: Update the Homebrew formula
+        if: steps.publish.outputs.latest == 'true'
+        env:
+          DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          [ -n "$DEPLOY_KEY" ] || { echo "::error::the secret HOMEBREW_TAP_DEPLOY_KEY is missing"; exit 1; }
+          key="$RUNNER_TEMP/tap-key"
+          hosts="$RUNNER_TEMP/known_hosts"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" >"$key")
+          # GitHub's published host key, so the push goes to github.com only
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts -o StrictHostKeyChecking=yes"
+          # another tool may push to the tap at the same time: start again
+          # from a fresh clone, three times at most
+          for try in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/tap"
+            git clone --depth 1 git@github.com:sgnd/homebrew-tap.git "$RUNNER_TEMP/tap"
+            mkdir -p "$RUNNER_TEMP/tap/Formula"
+            scripts/homebrew-formula.sh "$GITHUB_REF_NAME" dist/checksums.txt >"$RUNNER_TEMP/tap/Formula/cuwan.rb"
+            # a formula that fails the tap's check is never pushed
+            scripts/homebrew-tap-check.sh "$RUNNER_TEMP/tap/Formula/cuwan.rb"
+            git -C "$RUNNER_TEMP/tap" add Formula/cuwan.rb
+            if git -C "$RUNNER_TEMP/tap" diff --cached --quiet; then echo "the formula is already $GITHUB_REF_NAME"; exit 0; fi
+            git -C "$RUNNER_TEMP/tap" -c user.name="cuwan release" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "cuwan $GITHUB_REF_NAME"
+            git -C "$RUNNER_TEMP/tap" push origin HEAD:main && exit 0
+            sleep $((try * 10))
+          done
+          echo "::error::the push to sgnd/homebrew-tap failed three times; see CONTRIBUTING.md, \"The Homebrew formula\""
+          exit 1
