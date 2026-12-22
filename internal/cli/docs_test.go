@@ -79,8 +79,17 @@ func TestEveryCommandIsDispatched(t *testing.T) {
 
 func TestChangelogHeading(t *testing.T) {
 	body := repoFile(t, "CHANGELOG.md")
-	if !regexp.MustCompile(`(?m)^## v0\.0\.1 - \d{4}-\d{2}-\d{2}$`).MatchString(body) {
-		t.Fatal("CHANGELOG.md needs a heading `## v0.0.1 - YYYY-MM-DD`")
+	// Every version heading has the form the release workflow reads, so
+	// the next tag finds its notes.
+	all := regexp.MustCompile(`(?m)^## .*$`).FindAllString(body, -1)
+	if len(all) == 0 {
+		t.Fatal("CHANGELOG.md has no version heading")
+	}
+	form := regexp.MustCompile(`^## v\d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2}$`)
+	for _, h := range all {
+		if !form.MatchString(h) {
+			t.Errorf("CHANGELOG.md heading %q is not `## vX.Y.Z - YYYY-MM-DD`", h)
+		}
 	}
 	if regexp.MustCompile(`(?m)^## \[`).MatchString(body) {
 		t.Fatal("CHANGELOG.md has a bracketed heading")
