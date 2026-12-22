@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -131,12 +132,30 @@ func TestTheTapCheck(t *testing.T) {
 // and ssh, and the given ruby. It returns the git commands the step ran and
 // whether the step failed.
 func homebrewStep(t *testing.T, ruby string) (gitLog string, failed bool) {
-	return homebrewStepPush(t, ruby, "")
+	r := runHomebrewStep(t, tapRun{ruby: ruby})
+	return r.git, r.failed
 }
 
-// homebrewStepPush is homebrewStep where pushLine is the fake git's answer
-// to a push (empty: the push succeeds).
-func homebrewStepPush(t *testing.T, ruby, pushLine string) (gitLog string, failed bool) {
+// tapRun is one run of the Homebrew step: the ruby the tap check uses, how
+// many clones and pushes fail before one works, whether a tap folder from
+// an earlier try is already there, and whether the tap already holds the
+// formula.
+type tapRun struct {
+	ruby                  string
+	cloneFails, pushFails int
+	stale, current        bool
+}
+
+// tapResult is what the step did: its git commands, the seconds of each
+// sleep, its output, and whether it failed.
+type tapResult struct {
+	git, sleeps, out string
+	failed           bool
+}
+
+// runHomebrewStep runs the step with a fake git that, like the real one,
+// refuses to clone into a folder that exists.
+func runHomebrewStep(t *testing.T, c tapRun) tapResult {
 	t.Helper()
 	skipWithoutShell(t)
 	work, bin, tmp := t.TempDir(), t.TempDir(), t.TempDir()
@@ -149,12 +168,33 @@ func homebrewStepPush(t *testing.T, ruby, pushLine string) (gitLog string, faile
 	if err := os.WriteFile(filepath.Join(work, "dist", "checksums.txt"), []byte(sums), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	log := filepath.Join(bin, "git.log")
-	// clone makes the folder; diff --cached --quiet says the formula changed
+	if c.stale {
+		if err := os.MkdirAll(filepath.Join(tmp, "tap", "Formula"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	diff := "exit 1" // diff --cached --quiet: the formula changed
+	if c.current {
+		diff = "exit 0"
+	}
+	log, sleeps := filepath.Join(bin, "git.log"), filepath.Join(bin, "sleep.log")
+	// count N bumps the counter file N and prints its new value
 	fakeGit := "#!/bin/sh\necho \"$*\" >>" + log + "\n" +
+		"count() { n=$(( $(cat \"" + bin + "/$1\" 2>/dev/null || echo 0) + 1 )); echo $n >\"" + bin + "/$1\"; echo $n; }\n" +
 		"[ \"$1\" = -C ] && shift 2\n" +
-		"case \"$1\" in clone) mkdir -p \"$5\" ;; diff) exit 1 ;; push) " + pushLine + " ;; esac\n"
-	for name, text := range map[string]string{"git": fakeGit, "ruby": ruby, "ssh": "#!/bin/sh\nexit 1\n", "sleep": "#!/bin/sh\nexit 0\n"} {
+		"case \"$1\" in\n" +
+		"clone) [ -e \"$5\" ] && { echo \"fatal: destination path '$5' already exists\" >&2; exit 128; }\n" +
+		"  [ \"$(count clones)\" -le " + strconv.Itoa(c.cloneFails) + " ] && { echo 'fatal: could not read from remote' >&2; exit 128; }\n" +
+		"  mkdir -p \"$5\" ;;\n" +
+		"diff) " + diff + " ;;\n" +
+		"push) [ \"$(count pushes)\" -le " + strconv.Itoa(c.pushFails) + " ] && exit 1 ;;\n" +
+		"esac\nexit 0\n"
+	for name, text := range map[string]string{
+		"git":   fakeGit,
+		"ruby":  c.ruby,
+		"ssh":   "#!/bin/sh\nexit 1\n",
+		"sleep": "#!/bin/sh\necho \"$1\" >>" + sleeps + "\n",
+	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -165,10 +205,11 @@ func homebrewStepPush(t *testing.T, ruby, pushLine string) (gitLog string, faile
 		"GITHUB_REF_NAME=v1.2.3", "RUNNER_TEMP="+tmp, "DEPLOY_KEY=made-up")
 	b, err := cmd.CombinedOutput()
 	g, _ := os.ReadFile(log)
+	sl, _ := os.ReadFile(sleeps)
 	if _, statErr := os.Stat(filepath.Join(tmp, "tap-key")); statErr == nil {
 		t.Errorf("the step left the deploy key on disk: %s", b)
 	}
-	return string(g), err != nil
+	return tapResult{git: string(g), sleeps: string(sl), out: string(b), failed: err != nil}
 }
 
 // The release step pushes the formula only after it passes the tap's
@@ -187,17 +228,73 @@ func TestTheFormulaIsCheckedBeforeThePush(t *testing.T) {
 	}
 }
 
-// A push the tap refuses is tried again from a fresh clone, three times,
-// and then the step fails.
-func TestThePushIsTriedThreeTimes(t *testing.T) {
-	gitLog, failed := homebrewStepPush(t, "#!/bin/sh\nexit 0\n", "exit 1")
-	if !failed {
-		t.Error("the step passed although every push failed")
+// A clone or a push that fails is tried again from a fresh clone, three
+// tries in all, with a pause between two tries and none after the last;
+// when the third fails too, the step fails and points to CONTRIBUTING.
+func TestTheCloneAndPushAreTriedThreeTimes(t *testing.T) {
+	const pass = "#!/bin/sh\nexit 0\n"
+	for name, c := range map[string]struct {
+		run            tapRun
+		clones, pushes int
+		sleeps         string
+		failed         bool
+	}{
+		"push refused once":        {tapRun{ruby: pass, pushFails: 1}, 2, 2, "10\n", false},
+		"push refused three times": {tapRun{ruby: pass, pushFails: 3}, 3, 3, "10\n20\n", true},
+		"clone fails once":         {tapRun{ruby: pass, cloneFails: 1}, 2, 1, "10\n", false},
+		"clone fails three times":  {tapRun{ruby: pass, cloneFails: 3}, 3, 0, "10\n20\n", true},
+		"a stale tap folder":       {tapRun{ruby: pass, stale: true}, 1, 1, "", false},
+	} {
+		r := runHomebrewStep(t, c.run)
+		if r.failed != c.failed {
+			t.Errorf("%s: failed = %v, want %v:\n%s", name, r.failed, c.failed, r.out)
+		}
+		if n := strings.Count(r.git, "clone "); n != c.clones {
+			t.Errorf("%s: clones = %d, want %d:\n%s", name, n, c.clones, r.git)
+		}
+		if n := strings.Count(r.git, "push origin HEAD:main"); n != c.pushes {
+			t.Errorf("%s: pushes = %d, want %d:\n%s", name, n, c.pushes, r.git)
+		}
+		if r.sleeps != c.sleeps {
+			t.Errorf("%s: sleeps %q, want %q", name, r.sleeps, c.sleeps)
+		}
+		if c.failed && !strings.Contains(r.out, `see CONTRIBUTING.md, "The Homebrew formula"`) {
+			t.Errorf("%s: the error does not point to CONTRIBUTING:\n%s", name, r.out)
+		}
 	}
-	if n := strings.Count(gitLog, "push origin HEAD:main"); n != 3 {
-		t.Errorf("pushes = %d, want 3:\n%s", n, gitLog)
+}
+
+// A tap that already holds this formula gets no commit and no push, and
+// the step passes.
+func TestAFormulaAlreadyInTheTapIsNotPushed(t *testing.T) {
+	r := runHomebrewStep(t, tapRun{ruby: "#!/bin/sh\nexit 0\n", current: true})
+	if r.failed || !strings.Contains(r.out, "the formula is already v1.2.3") {
+		t.Errorf("the step failed or did not say the formula is current (failed %v):\n%s", r.failed, r.out)
 	}
-	if n := strings.Count(gitLog, "clone "); n != 3 {
-		t.Errorf("clones = %d, want 3:\n%s", n, gitLog)
+	if strings.Contains(r.git, "commit") || strings.Contains(r.git, "push") {
+		t.Errorf("a formula already in the tap was committed or pushed:\n%s", r.git)
+	}
+}
+
+// When the step gives up, CONTRIBUTING's recovery writes the formula where
+// the tap reads it: Formula/cuwan.rb in a clone of sgnd/homebrew-tap.
+func TestTheRecoveryWritesTheTapsFormula(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "CONTRIBUTING.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "## The Homebrew formula")
+	if i < 0 {
+		t.Fatal("CONTRIBUTING.md has no section The Homebrew formula")
+	}
+	sec := s[i+3:]
+	if j := strings.Index(sec, "\n## "); j >= 0 {
+		sec = sec[:j]
+	}
+	sec = strings.Join(strings.Fields(sec), " ")
+	if !strings.Contains(sec, "in a clone of sgnd/homebrew-tap") ||
+		!strings.Contains(sec, "`scripts/homebrew-formula.sh vX.Y.Z checksums.txt >Formula/cuwan.rb`") {
+		t.Errorf("the recovery does not write Formula/cuwan.rb in a clone of the tap:\n%s", sec)
 	}
 }
