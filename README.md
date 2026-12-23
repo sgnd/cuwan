@@ -44,9 +44,9 @@ them; a close that fails halts the bot and tells you.
 | Part | State |
 |---|---|
 | Binance spot and USD-M futures | Live and testnet |
-| Hyperliquid perps | Testnet only, until its testnet run is recorded |
+| Hyperliquid perps | Testnet. Mainnet: Coming soon |
 | macOS and Linux, amd64 and arm64 | An archive in every release, with signed checksums |
-| Windows | No build yet: it waits for a Windows key store |
+| Windows | Coming soon (it needs a Windows key store; cuwan never falls back to a key file) |
 | Web app and iPhone and iPad app (free for bots on your own computer); hosted bots (paid) | Coming soon |
 
 ## Install
