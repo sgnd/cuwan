@@ -47,6 +47,7 @@ On `main`, and in v1.0.0 (see the README to install it).
 | Guards | Leverage is at most 20x. On futures, a reduce-only close is sent before the liquidation price; on spot, a bot sells back what it bought and stops 5% below its range. Six failed steps in a row halt the bot and cancel its orders. None of these can be turned off. |
 | Read | `orders`, `positions` and `balance` read the exchange. `audit` lists what cuwan did and who asked. |
 | Agents | `CUWAN_AGENT=1` gives JSON. With `CUWAN_AGENT=1`, or without a terminal, an agent gets `NEEDS_PERSON` for a live run. On macOS the person's yes is given in a window; on Linux an agent that drives a terminal can type it (a known limit, see SECURITY.md). `guide install` writes the cuwan skill for Claude Code, Codex, Cursor and Gemini CLI; `schema` lists every command. |
+| No telemetry | The CLI talks only to the exchanges you add. A test fails when a URL written in the CLI's Go code names any other host. |
 | Platforms | macOS and Linux, amd64 and arm64. |
 
 ## Comes next
@@ -64,7 +65,6 @@ In this order.
 | A range from the market | `bot draft-range` proposes a range from the recent price range and volatility, by fixed rules. |
 | A bot that outlives the terminal | Live runs keep going after the terminal closes, as a background process on your machine. |
 | Backup and move | Export bots and history to a file and import them on another machine. Keys stay out of the file. |
-| No telemetry, proven | A test that the CLI makes no call to a cuwan host. |
 | Security review | A review of the key store, the live loop and the exchange drivers. |
 | Hyperliquid live | After its testnet run is recorded and its key check and signing are confirmed on testnet. |
 
