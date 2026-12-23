@@ -91,10 +91,25 @@ func botSave(cmd string, args []string, create bool) int {
 	if err == nil {
 		_, err = needOne(f, botUsage)
 	}
+	if err == nil && create {
+		err = plainName("bot name", f.pos[0]) // an existing bot keeps its name, also one stored by cuwan 1.0.0
+	}
+	for _, v := range []string{"exchange", "symbol"} {
+		if err == nil && f.set[v] {
+			err = plainName("--"+v, f.vals[v])
+		}
+	}
 	if err != nil {
 		return out.Fail(cmd, err, 2)
 	}
 	return withEnv(cmd, func(e *env) int {
+		if !create {
+			lock, err := holdBot(e.dir, f.pos[0])
+			if err != nil {
+				return out.Fail(cmd, err, 1)
+			}
+			defer lock.Unlock()
+		}
 		var b store.Bot
 		usage := false
 		err := e.st.Update(func(s *store.State) error {
@@ -188,11 +203,16 @@ func botRm(args []string) int {
 	if err != nil {
 		return out.Fail("bot.rm", err, 2)
 	}
-	if err := confirm("cuwan bot rm "+f.pos[0], fmt.Sprintf("Remove bot %q?", f.pos[0]), "Remove"); err != nil {
+	if err := confirm("cuwan bot rm "+shellArg(f.pos[0]), fmt.Sprintf("Remove bot %q?", f.pos[0]), "Remove"); err != nil {
 		return out.Fail("bot.rm", err, 1)
 	}
 	return withEnv("bot.rm", func(e *env) int {
-		err := e.st.Update(func(s *store.State) error {
+		lock, err := holdBot(e.dir, f.pos[0])
+		if err != nil {
+			return out.Fail("bot.rm", err, 1)
+		}
+		defer lock.Unlock()
+		err = e.st.Update(func(s *store.State) error {
 			if _, ok := s.Bots[f.pos[0]]; !ok {
 				return fmt.Errorf("no bot %q", f.pos[0])
 			}
@@ -209,6 +229,18 @@ func botRm(args []string) int {
 		out.Print(os.Stdout, "bot.rm", map[string]string{"name": f.pos[0]}, "removed "+f.pos[0])
 		return 0
 	})
+}
+
+// holdBot takes a bot's live lock for a change to the bot or to the key of
+// its exchange. A `run start` checks what it will trade once it holds this
+// lock, and its live loop and `run stop` hold it too, so no change falls
+// between that check and the bot's orders.
+func holdBot(dir, name string) (*live.Lock, error) {
+	lock, err := live.TryLock(dir, name)
+	if errors.Is(err, live.ErrLocked) {
+		return nil, fmt.Errorf("bot %q is starting, running or stopping; stop it first with `cuwan run stop %s`", name, name)
+	}
+	return lock, err
 }
 
 // caseTwin returns another bot whose name differs from name only in case.

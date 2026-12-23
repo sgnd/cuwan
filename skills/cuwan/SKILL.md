@@ -37,10 +37,11 @@ cuwan run start btc-grid --dry-run        # always allowed; sends nothing
 ## Live (a person's yes)
 
 Starting, stopping and removing need a person's yes. With `CUWAN_AGENT=1`
-cuwan answers NEEDS_PERSON with the command. Show that command to the person;
-they run it and say yes: in cuwan's window on macOS, at their terminal on
-Linux. Never answer that window or question yourself, and never end a live
-loop with a signal or `kill`: hand `cuwan run stop` to the person.
+cuwan answers NEEDS_PERSON with the command and the question it will ask.
+Show both to the person; they run it and say yes: in cuwan's window on
+macOS, at their terminal on Linux. Never answer that window or question
+yourself, and never end a live loop with a signal or `kill`: hand
+`cuwan run stop` to the person.
 
 ```bash
 cuwan run start btc-grid                  # the person runs it; cuwan asks them
@@ -71,7 +72,7 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 - `cuwan schema`: the command list and the guard values
 - `cuwan secret list`: list secret names
 - `cuwan secret rm`: remove a secret no exchange uses (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
-- `cuwan secret set`: store a secret read from stdin
+- `cuwan secret set`: store a secret read from stdin (a key that a bot which is not stopped trades with needs a person's yes; an agent gets NEEDS_PERSON)
 - `cuwan secret show`: say whether a secret exists, as [hidden]
 - `cuwan version`: print the version
 

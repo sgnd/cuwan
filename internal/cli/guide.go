@@ -30,7 +30,8 @@ const guideText = `cuwan agent playbook
 6. Leverage is capped at 20x. The preventive close before liquidation is always on.
 7. cuwan run start NAME --dry-run is always allowed. A live start, run stop and rm need
    a person's yes: in a window on macOS, typed at the terminal on Linux. An agent gets
-   NEEDS_PERSON with the command to show the person. Never answer that question yourself.
+   NEEDS_PERSON with the command and the question to show the person. Never answer that
+   question yourself.
    Never end a live loop with a signal or kill. SIGINT, SIGTERM or SIGHUP cancels the
    bot's orders and halts it; the person then runs cuwan run stop. kill -9 leaves the orders.
    A futures exchange needs --leverage, a whole number from 1 to 20.

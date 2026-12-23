@@ -25,6 +25,12 @@ func exchangeAdd(args []string) int {
 	if err == nil {
 		_, err = needOne(f, "cuwan exchange add NAME --venue binance|hyperliquid --secret SECRET (--live | --testnet) [--market spot|usdm|perp]")
 	}
+	if err == nil {
+		err = plainName("exchange name", f.pos[0])
+	}
+	if err == nil {
+		err = plainName("--secret", f.vals["secret"])
+	}
 	if err == nil && f.set["live"] == f.set["testnet"] {
 		err = errors.New("say where it trades: --live (real money) or --testnet")
 	}
@@ -41,6 +47,9 @@ func exchangeAdd(args []string) int {
 	}
 	if !contains(ms, market) {
 		return out.Fail("exchange.add", fmt.Errorf("%s has markets %s", f.vals["venue"], strings.Join(ms, ", ")), 2)
+	}
+	if exchangex.TestnetOnly(f.vals["venue"]) && f.set["live"] {
+		return out.Fail("exchange.add", testnetOnly(f.vals["venue"]), 2)
 	}
 	x := store.Exchange{Name: f.pos[0], Venue: f.vals["venue"], Market: market, Secret: f.vals["secret"], Testnet: f.set["testnet"], CreatedAt: time.Now().UTC()}
 	return withEnv("exchange.add", func(e *env) int {
@@ -60,6 +69,11 @@ func exchangeAdd(args []string) int {
 		out.Print(os.Stdout, "exchange.add", x, fmt.Sprintf("added %s (%s %s testnet=%v)", x.Name, x.Venue, x.Market, x.Testnet))
 		return 0
 	})
+}
+
+// testnetOnly is the refusal of a venue that trades on its testnet only.
+func testnetOnly(venue string) error {
+	return fmt.Errorf("%s runs on its testnet only until its testnet run is recorded; add the exchange with --testnet", venue)
 }
 
 func contains(xs []string, x string) bool {
@@ -106,12 +120,17 @@ func (e *env) driver(name string) (store.Exchange, exchangex.Exchange, error) {
 	if err != nil {
 		return x, nil, err
 	}
+	d, err := e.open(x, secret)
+	return x, d, err
+}
+
+// open opens the venue driver of exchange x with its key, secret.
+func (e *env) open(x store.Exchange, secret string) (exchangex.Exchange, error) {
 	key, sec, ok := strings.Cut(secret, ":")
 	if !ok {
-		return x, nil, fmt.Errorf("secret %s must be KEY:SECRET", x.Secret)
+		return nil, fmt.Errorf("secret %s must be KEY:SECRET", x.Secret)
 	}
-	d, err := openDriver(exchangex.Config{Venue: x.Venue, Market: x.Market, APIKey: key, APISecret: sec, Testnet: x.Testnet, Nonce: e.st.NextNonce})
-	return x, d, err
+	return openDriver(exchangex.Config{Venue: x.Venue, Market: x.Market, APIKey: key, APISecret: sec, Testnet: x.Testnet, Nonce: e.st.NextNonce})
 }
 
 // exchangeTest checks the key: it must read and must not withdraw.

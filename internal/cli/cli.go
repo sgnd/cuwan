@@ -229,20 +229,24 @@ func needOne(f *flags, usage string) (string, error) {
 // labels the button that allows. There is no flag that skips the question.
 //
 // A terminal cannot tell a person from an AI agent that drives one, so on
-// macOS the person answers in a window of their own, which an agent in a
-// terminal cannot answer. On Linux the person types the yes at the
+// macOS the person answers in a window of their own. An agent in a terminal
+// cannot answer it, unless the app it runs in has the Accessibility
+// permission; an agent that controls the screen can click it. On Linux the person types the yes at the
 // terminal device, never on stdin; an agent that drives a terminal can
 // type it too (see SECURITY.md). An agent that says it is one (CUWAN_AGENT)
 // and a script (output that is not a terminal) get NEEDS_PERSON before any
-// question, with the command for the person to run.
+// question, with the command for the person to run and the question.
+//
+// The question is the same text everywhere: at the terminal, in the window,
+// and in the NEEDS_PERSON an agent hands to the person.
 func confirm(command, question, yes string) error {
 	if scripted() {
-		return fmt.Errorf("NEEDS_PERSON: a person runs this: %s", command)
+		return fmt.Errorf("NEEDS_PERSON: a person runs this: %s\ncuwan will ask them:\n%s", command, question)
 	}
 	if goos == "darwin" {
 		allowed, err := askInWindow(question, yes)
 		if errors.Is(err, errNoScreen) {
-			return fmt.Errorf("NEEDS_PERSON: a person runs this at the Mac's own screen, where cuwan asks in a window: %s", command)
+			return fmt.Errorf("NEEDS_PERSON: a person runs this at the Mac's own screen, where cuwan asks in a window: %s\ncuwan will ask them:\n%s", command, question)
 		}
 		if err != nil {
 			return fmt.Errorf("the window that asks a person could not be shown (%v); nothing was done", err)
