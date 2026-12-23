@@ -4,10 +4,9 @@ Grammar: `cuwan <noun> <verb> [flags] [args]`.
 
 | Noun | Verbs |
 |------|-------|
-| secret | set, list, show, rename |
+| secret | set, list, show, rm |
 | exchange | add, list, test |
 | bot | add, list, show, edit, rm |
-| paper | start, status, stop |
 | run | start, status, stop |
 | orders / positions / balance | (read-only) |
 | audit | (list local action log) |
