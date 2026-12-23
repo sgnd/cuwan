@@ -43,8 +43,9 @@ Home is mode `0700`. The sealed store file `store.sealed` is `0600`. Its key
 is kept in the macOS keychain or the Linux Secret Service; cuwan has no key
 file and no passphrase option. There is no sync daemon in the OSS CLI.
 
-Every save raises a generation number sealed into the file, so an edited
-file does not open. The limit: a program that can write the folder can put
+The store is sealed with AES-256-GCM, so an edited file does not open.
+Every save also raises a generation number sealed into the file, so a file
+whose generation was changed does not open either. The limit: a program that can write the folder can put
 back a whole older copy of `store.sealed`, and that copy opens unnoticed.
 
 | | macOS | Linux |

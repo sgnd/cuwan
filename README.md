@@ -153,8 +153,8 @@ lists every way a loop ends and what each leaves on the exchange.
 - On macOS the question is a window, which an AI agent in a terminal
   cannot answer, unless the app the agent runs in has the Accessibility
   permission or the agent controls the screen. The window guards cuwan's
-  own program only: a program that runs as you can build its own cuwan, and then the keychain window
-  is the last stop. Every cuwan command that opens the store reads the key,
+  own program only: a program that runs as you can build its own cuwan,
+  and then the keychain window is the last stop. Every cuwan command that opens the store reads the key,
   `bot list` as much as `run start`, and its keychain window looks the
   same. Allow a keychain window only for a command you started yourself.
 - On Linux you type the yes at the terminal. An agent that runs as the
@@ -177,8 +177,9 @@ lists every way a loop ends and what each leaves on the exchange.
 - The preventive close runs only while `cuwan run start` runs. Every 5
   seconds it reads the venue's mark price and closes the bot's own
   position once the mark has gone 95% of the way from entry to the
-  liquidation price: the venue's own, or a bound that assumes the largest
-  maintenance margin. It runs before every other rule and cannot be turned
+  liquidation price, or comes within 0.2% of entry of it, whichever comes
+  first: the venue's own liquidation price, or a bound that assumes the
+  largest maintenance margin. It runs before every other rule and cannot be turned
   off. A fast move can pass it between two checks, and once the loop has
   ended nothing watches the position. Spot bots stop and sell back 5% below
   their range.

@@ -4,10 +4,9 @@ Thank you for helping. Please write issues, pull requests and docs in English.
 
 cuwan is open source under the [AGPL-3.0](LICENSE), and is also sold under a
 [commercial license](COMMERCIAL_LICENSE.md). Before your first pull request
-is merged, please sign the [Contributor License Agreement](CLA.md): every
-commit author types its sentence, the person who opens the pull request in
-its description and every other commit author in a comment on it, and a
-check looks for it. You
+is merged, please sign the [Contributor License Agreement](CLA.md): the
+person who opens the pull request signs in its description, every other
+commit author in a comment on it, and a check looks for it. You
 keep the copyright of what you wrote.
 
 cuwan is a local-first command line for CEX/DEX grid bots. It follows the
