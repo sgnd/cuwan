@@ -297,6 +297,22 @@ func TestExchangeAdd(t *testing.T) {
 	}
 }
 
+// Hyperliquid runs on its testnet only: `exchange add` refuses it with
+// --live, as `run start` does, and stores nothing.
+func TestExchangeAddRefusesHyperliquidLive(t *testing.T) {
+	setup(t, &fakeEx{})
+	code, e := call(t, "exchange", "add", "hl", "--venue", "hyperliquid", "--secret", "k", "--live")
+	if code == 0 || !strings.Contains(e.Error, "testnet only") {
+		t.Errorf("%d %+v", code, e)
+	}
+	if code, e := call(t, "exchange", "list"); code != 0 || len(e.Data.([]any)) != 1 {
+		t.Errorf("the exchange was stored: %+v", e)
+	}
+	if code, e := call(t, "exchange", "add", "hl", "--venue", "hyperliquid", "--secret", "k", "--testnet"); code != 0 {
+		t.Errorf("the testnet was refused: %d %+v", code, e)
+	}
+}
+
 func TestBotFlags(t *testing.T) {
 	setup(t, &fakeEx{})
 	base := []string{"bot", "add", "b", "--exchange", "fx", "--symbol", "S", "--lower", "1", "--upper", "5", "--levels", "4", "--order-size", "1", "--leverage", "3"}

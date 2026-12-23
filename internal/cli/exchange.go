@@ -42,6 +42,9 @@ func exchangeAdd(args []string) int {
 	if !contains(ms, market) {
 		return out.Fail("exchange.add", fmt.Errorf("%s has markets %s", f.vals["venue"], strings.Join(ms, ", ")), 2)
 	}
+	if exchangex.TestnetOnly(f.vals["venue"]) && f.set["live"] {
+		return out.Fail("exchange.add", testnetOnly(f.vals["venue"]), 2)
+	}
 	x := store.Exchange{Name: f.pos[0], Venue: f.vals["venue"], Market: market, Secret: f.vals["secret"], Testnet: f.set["testnet"], CreatedAt: time.Now().UTC()}
 	return withEnv("exchange.add", func(e *env) int {
 		err := e.st.Update(func(s *store.State) error {

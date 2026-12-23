@@ -13,6 +13,11 @@ its highlights; the sections below them give the details. Versions follow
   writes the formula from the signed `checksums.txt` of every release that
   is the highest version, checks it, and pushes it to sgnd/homebrew-tap.
 
+### Fixed
+
+- `exchange add --venue hyperliquid --live` is refused, as `run start`
+  refuses it: Hyperliquid runs on its testnet only.
+
 ### Security
 
 - The start question now shows every setting of the bot and checks that
