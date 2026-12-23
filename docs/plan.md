@@ -1,9 +1,11 @@
 # Roadmap
 
 Where cuwan is going, what works today, and what comes next. The command
-line in this repository is free and open source. The paid plan adds the
-web app, the iPhone and iPad app and the hosted service, which live in
-separate repositories.
+line in this repository is free and open source. The web app and the
+iPhone and iPad app are free to watch and control the bots that run on your
+own computer. The paid plan adds what needs a server: bots that keep running
+while your computer is off. The apps and the hosted service live in separate
+repositories.
 
 ## Goal
 
@@ -73,29 +75,31 @@ Later:
 | More exchanges, spot and futures | One exchange at a time. Each needs order status from the exchange, its tick and step sizes, a key check that refuses withdraw keys, and a testnet run. |
 | Windows | Waits on a key store for Windows; cuwan never falls back to a key file. |
 
-## Paid plan
+## Apps and paid plan
 
-The CLI stays complete without an account. The paid plan adds what needs a
-server or a phone. It lives in separate repositories that are not public. There is no
-desktop app: the web app covers desk work. It starts after the first
-release of the CLI.
+The CLI stays complete without an account. The apps and the hosted service
+live in separate repositories that are not public. There is no desktop app:
+the web app covers desk work. They start after the first release of the CLI.
 
-| What you get | Where |
-|---|---|
-| Bots keep running while your computer is off, on the same engine as the CLI | Cloud |
-| Manage bots and positions in a browser; exchange keys never reach the browser | Web app |
-| Alerts on the phone and a stop button | iPhone and iPad app |
-| Exchange keys kept in the phone's keychain | iPhone and iPad app |
-| Approve a live start from the phone | iPhone and iPad app |
-| Your bots and history on all your devices; exchange keys are not synced | Cloud |
-| Sign in with your Efolusi account, the same one other Efolusi products use | Efolusi account and billing |
+| What you get | Where | Plan |
+|---|---|---|
+| Watch your bots, orders and positions in a browser; exchange keys never reach the browser | Web app | Free, for bots on your own computer |
+| Watch your bots on the phone, with alerts and a stop button | iPhone and iPad app | Free, for bots on your own computer |
+| Bots keep running while your computer is off, on the same engine as the CLI | Cloud | Paid |
+| Your bots and history on all your devices; exchange keys are not synced | Cloud | Paid |
+| Sign in with your Efolusi account, the same one other Efolusi products use | Efolusi account and billing | Both |
+
+A live start is approved by a person at the computer that runs the bot. A
+start approved from a phone changes that promise, so it needs its own design
+and is not planned yet.
 
 A bot that runs in the cloud needs its exchange key on the hosted service.
 How that key is kept is not designed yet; it will be written here before
 the cloud plan opens.
 
-None of the paid plan is built yet. Login and billing come from the shared
-Efolusi account and billing service and are never built into cuwan.
+None of the apps or the paid plan is built yet. Login and billing come from
+the shared Efolusi account and billing service and are never built into
+cuwan.
 
 ## How this file is kept
 
