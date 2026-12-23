@@ -5,13 +5,41 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## Unreleased
+## v1.0.1 - 2026-12-23
+
+### Highlights
+
+- The start question shows every setting of the bot, and cuwan checks that
+  nothing changed before it starts.
+- cuwan installs with Homebrew on macOS and Linux.
+- `exchange add` refuses a live Hyperliquid exchange, as `run start` does.
 
 ### Added
 
-- `brew install sgnd/tap/cuwan` on macOS and Linux. The release workflow
-  writes the formula from the signed `checksums.txt` of every release that
-  is the highest version, checks it, and pushes it to sgnd/homebrew-tap.
+- Distribution: `brew install sgnd/tap/cuwan` on macOS and Linux. The
+  release workflow writes the formula from the signed `checksums.txt` of
+  every release that is the highest version, checks it, and pushes it to
+  sgnd/homebrew-tap. The cuwan program itself is the same on every
+  channel.
+
+### Changed
+
+- The question of `run start` names LIVE or TESTNET, the exchange, the
+  symbol, spot or futures with its leverage, the range and levels, the
+  order size, the most the grid can spend, take-profit, stop-loss and the
+  range exit. A resume and `run stop` show the same, and NEEDS_PERSON
+  holds the whole question for the person.
+- `secret set` of a key that a bot trades with while it is not stopped
+  asks a person and says what changes.
+- `bot edit` and `bot rm` are refused while a start holds the bot. When
+  the price moved more than one grid level after the yes, the start asks
+  again with the new price. A resume, and `run stop --flatten`, are refused
+  when the bot's settings changed since its run started.
+- Names of bots, exchanges and secrets, and symbols, may not hold control
+  characters, line breaks or bidi marks.
+- The README, SECURITY.md, CONTRIBUTING.md and the design notes match what
+  cuwan does. A test checks that the code of the CLI names no host but the
+  exchanges'.
 
 ### Fixed
 
@@ -21,12 +49,11 @@ its highlights; the sections below them give the details. Versions follow
 ### Security
 
 - The start question now shows every setting of the bot and checks that
-  nothing changed before it starts. The question of `run stop` does the
-  same. NEEDS_PERSON holds the question too.
-- `secret set` of a key that a bot trades with while it is not stopped
-  asks a person and says what changes.
-- Names of bots, exchanges and secrets, and symbols, may not hold control
-  characters, line breaks or bidi marks.
+  nothing changed before it starts.
+
+### Rollback
+
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.0 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store stays as v1.0.1 left it, and v1.0.0 opens it.
 
 ## v1.0.0 - 2026-12-21
 
