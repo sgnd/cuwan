@@ -14,9 +14,11 @@ import (
 // command came in over SSH.
 var errNoScreen = errors.New("no screen for the window (a login over SSH)")
 
-// askInWindow asks the person at this Mac in a window of their own, which
-// an AI agent in a terminal cannot answer. yes is the label of the button
-// that allows; Cancel is the default. An error means no window was shown
+// askInWindow asks the person at this Mac in a window of their own. An AI
+// agent in a terminal cannot answer it, unless the app it runs in has the
+// Accessibility permission; an agent that controls the screen can click it
+// (see SECURITY.md). yes is the label of the button that allows; Cancel is
+// the default. An error means no window was shown
 // and no one answered. Tests replace it.
 var askInWindow = askWithOsascript
 
