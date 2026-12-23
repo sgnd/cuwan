@@ -3,8 +3,8 @@
 Where cuwan is going, what works today, and what comes next. The command
 line in this repository is free and open source. The web app and the
 iPhone and iPad app are free to watch and control the bots that run on your
-own computer. The paid plan adds what needs a server: bots that keep running
-while your computer is off. The apps and the hosted service live in separate
+own computer. The paid plan adds bots that keep running while your
+computer is off. The apps and the hosted service live in separate
 repositories.
 
 ## Goal
@@ -83,15 +83,17 @@ the web app covers desk work. They start after the first release of the CLI.
 
 | What you get | Where | Plan |
 |---|---|---|
-| Watch your bots, orders and positions in a browser; exchange keys never reach the browser | Web app | Free, for bots on your own computer |
+| Watch and manage your bots, orders and positions in a browser; exchange keys never reach the browser | Web app | Free, for bots on your own computer |
 | Watch your bots on the phone, with alerts and a stop button | iPhone and iPad app | Free, for bots on your own computer |
 | Bots keep running while your computer is off, on the same engine as the CLI | Cloud | Paid |
 | Your bots and history on all your devices; exchange keys are not synced | Cloud | Paid |
+| Exchange keys kept in the phone's keychain, for a bot that runs in the cloud | iPhone and iPad app | Paid |
 | Sign in with your Efolusi account, the same one other Efolusi products use | Efolusi account and billing | Both |
 
-A live start is approved by a person at the computer that runs the bot. A
-start approved from a phone changes that promise, so it needs its own design
-and is not planned yet.
+A live start is approved by a person at the bot's computer: in a window on
+macOS, at the terminal on Linux (also over SSH). Approving a start from the
+phone would change that promise, so it waits for its own design and a
+security review before it is built.
 
 A bot that runs in the cloud needs its exchange key on the hosted service.
 How that key is kept is not designed yet; it will be written here before
