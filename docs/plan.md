@@ -23,7 +23,7 @@ and refills each side as the price moves.
 | Open source, for transparency | The CLI is AGPL. Every order decision is code you can read. |
 | Self-hosted, for ownership | Bots, keys and history live in `~/.cuwan`. cuwan needs no cuwan server. |
 | Private, for protection | cuwan talks only to the exchanges you add. |
-| Secure, for trust | Keys are sealed on your machine. A key that can withdraw is refused, leverage is capped, and live orders need a person. |
+| Secure, for trust | Keys are sealed on your machine. A key that can withdraw is refused, leverage is capped, and live starts ask for a person's yes (limits in SECURITY.md). |
 | Cloud, for convenience | The paid plan keeps a bot running while your computer is off. Optional. |
 | Commercial, for sustainability | The paid plan and a commercial license for the CLI pay for the work. |
 
@@ -34,7 +34,7 @@ them; a close that fails halts the bot and tells you.
 
 ## Works today
 
-On `main`, and in v1.0.0 (see the README to install it).
+On `main`; all but the telemetry test are in v1.0.0 (see the README to install it).
 
 | Area | What you can do |
 |---|---|
@@ -42,12 +42,12 @@ On `main`, and in v1.0.0 (see the README to install it).
 | Key check | `exchange test` refuses a key that can withdraw or transfer funds. |
 | Keys | `secret set` reads a key from standard input and seals it with AES-256-GCM in `~/.cuwan`. The store key is kept in the macOS keychain or the Linux Secret Service. Output shows `[hidden]` or `[secret:NAME]`, never the value. |
 | Bots | Define a grid (`bot add`, `edit`, `list`, `show`, `rm`): symbol, lower and upper price, number of levels, order size or a quote amount, leverage on futures. |
-| Range exits | When the price leaves the range: wait (`--on-exit pause`, the default), close and stop (`stop`), or move the range (`trail`). `--take-profit` and `--stop-loss` close and stop. |
-| Run | `run start --dry-run` shows every order and sends nothing. `run start` places the grid and keeps it full: each filled order gets one counter order. A restarted run finds its orders again by client order ID. `run stop --flatten` cancels the grid and closes the bot's own position. |
-| Guards | Leverage is at most 20x. On futures, a reduce-only close is sent before the liquidation price; on spot, a bot sells back what it bought and stops 5% below its range. Six failed steps in a row halt the bot and cancel its orders. None of these can be turned off. |
+| Range exits | When the price leaves the range: cancel the grid, keep the position and place the grid again when the price is back (`--on-exit pause`, the default), close and stop (`stop`), or move the range (`trail`; on spot one range width down at most, then it sells back and stops). `--take-profit` and `--stop-loss` close and stop; cuwan checks them while it runs, they are not orders on the exchange. |
+| Run | `run start --dry-run` shows every grid level before the exchange's rounding and minimums, and sends nothing. `run start` places the grid and keeps it full: each filled order gets one counter order. A restarted run finds its orders again by client order ID. `run stop --flatten` cancels the grid and closes the bot's own position. |
+| Guards | Leverage is at most 20x. While `run start` runs, cuwan checks every 5 seconds: on futures, a reduce-only close of the bot's own position is sent before the liquidation price; on spot, a bot sells back what it bought and stops 5% below its range. A fast move can pass the close. Six failed steps in a row halt the bot and cancel its orders. None of these can be turned off. |
 | Read | `orders`, `positions` and `balance` read the exchange. `audit` lists what cuwan did and who asked. |
 | Agents | `CUWAN_AGENT=1` gives JSON. With `CUWAN_AGENT=1`, or without a terminal, an agent gets `NEEDS_PERSON` for a live run. On macOS the person's yes is given in a window; on Linux an agent that drives a terminal can type it (a known limit, see SECURITY.md). `guide install` writes the cuwan skill for Claude Code, Codex, Cursor and Gemini CLI; `schema` lists every command. |
-| No telemetry | The CLI talks only to the exchanges you add. A test fails when a URL written in the CLI's Go code names any other host. |
+| No telemetry | The CLI talks only to the exchanges you add. On `main`, a test fails when a URL written in the CLI's Go code names any other host. |
 | Platforms | macOS and Linux, amd64 and arm64. |
 
 ## Comes next
@@ -56,8 +56,7 @@ In this order.
 
 | Step | What it adds |
 |---|---|
-| First release | Done in v1.0.0: a run on the Binance spot testnet, then the first tagged release, so `install.sh` works. Signed checksums that `install.sh` verifies, as komando does. |
-| A stricter person check on Linux | An agent that drives a real terminal is told apart from a person on Linux too, as the window does on macOS, so a live start cannot be confirmed by an agent. |
+| A stricter person check on Linux | An agent that drives a real terminal is told apart from a person on Linux too. This narrows who can confirm a live start, as the window does on macOS (limits in SECURITY.md). |
 | One command structure | The same grammar as komando: `cuwan exchange PROVIDER VERB NAME` for the exchanges you connect, `cuwan NOUN VERB` for cuwan's own things, in one clean change with the skill, AGENTS.md and README. It renames commands, so it ships as v2.0.0. |
 | Try before you risk money | Paper trading on live public prices, a backtest of a grid on past candles, and a profit report per bot (realised, unrealised, fees). |
 | Agents over MCP | A local MCP server over the same commands, with the same guards: live orders still need a person. |
@@ -79,7 +78,7 @@ Later:
 
 The CLI stays complete without an account. The apps and the hosted service
 live in separate repositories that are not public. There is no desktop app:
-the web app covers desk work. They start after the first release of the CLI.
+the web app covers desk work. The first release of the CLI is out; the apps are not built yet.
 
 | What you get | Where | Plan |
 |---|---|---|
