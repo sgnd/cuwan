@@ -15,12 +15,15 @@ drive it:
   key kept in the macOS keychain or the Linux Secret Service. cuwan prints
   `[secret:NAME]` and `[hidden]`, never a value. What each key store
   protects is in [SECURITY.md](SECURITY.md).
-- **Look before you trade.** `cuwan run start NAME --dry-run` shows every
-  order and sends nothing.
-- **Live orders need a person's yes,** given in a window on macOS and at
-  the terminal on Linux. cuwan refuses a key that can
-  withdraw, caps leverage at 20x, and closes a position before it nears
-  liquidation. The close cannot be turned off.
+- **Look before you trade.** `cuwan run start NAME --dry-run` shows each
+  grid level before the exchange's rounding and minimums, and sends
+  nothing.
+- **A live start needs a person's yes,** given in a window on macOS and at
+  the terminal on Linux (limits in [SECURITY.md](SECURITY.md)). cuwan
+  refuses a key that can withdraw and caps leverage at 20x. While
+  `run start` runs, cuwan checks every 5 seconds and closes the bot's own
+  position before the liquidation price; the close cannot be turned off.
+  A fast move can pass it.
 - **Readable text for you, JSON for an agent** (`CUWAN_AGENT=1`, or
   output that is not a terminal).
 - **One file to install**, no cloud runtime. cuwan is not a thin client
@@ -34,8 +37,7 @@ about 5,300 lines of Go, small enough to read in an afternoon.
 ## Status
 
 cuwan is stable from v1.0.0: its commands, flags, JSON output and store
-format change only in a new major version. The one command structure in
-`docs/plan.md` is such a change and ships as v2.0.0.
+format change only in a new major version.
 
 cuwan is a tool. It gives no trading advice and never holds your funds. A
 grid bot can lose money. The guards limit some losses and do not prevent
@@ -89,13 +91,13 @@ cd cuwan && make build
 ## First commands
 
 ```bash
-cuwan doctor                              # make ~/.cuwan, check the key store, each exchange's clock
+cuwan doctor                              # check the store, the key store and each exchange's clock (after the first write)
 printf '%s' "$API_KEY:$API_SECRET" | cuwan secret set binance-main
 cuwan exchange add binance --venue binance --market usdm --secret binance-main --live
 cuwan exchange test binance               # the key must not be able to withdraw
 cuwan bot add btc-grid --exchange binance --symbol BTCUSDT \
   --lower 90000 --upper 110000 --levels 10 --order-size 0.001 --leverage 3
-cuwan run start btc-grid --dry-run        # every order, nothing sent
+cuwan run start btc-grid --dry-run        # the grid before the exchange's rounding, nothing sent
 cuwan run start btc-grid                  # asks you, then runs in the foreground
 cuwan orders binance --symbol BTCUSDT     # the open orders, or "no open orders on BTCUSDT"
 ```
@@ -107,9 +109,13 @@ sent twice. `cuwan doctor` shows how far each exchange's clock is from this
 computer's.
 
 A live bot keeps its grid full: each filled order gets one counter order.
-When the price leaves the range, `--on-exit pause` (the default) waits,
-`stop` flattens and stops, and `trail` moves the range. `--take-profit` and
-`--stop-loss` flatten and stop.
+When the price leaves the range, `--on-exit pause` (the default) cancels
+the grid, keeps the position and places the grid again when the price is
+back; `stop` flattens and stops; `trail` moves the range. On spot, `trail`
+moves the range down by one range width at most: a move further down sells
+back what the bot bought and stops it. `--take-profit` and `--stop-loss`
+flatten and stop. cuwan checks them against the last price while it runs;
+they are not orders on the exchange.
 
 Ctrl-C (SIGINT), a closed terminal (SIGHUP) or SIGTERM ends a live run,
 also while `cuwan run start` still places the grid or resumes: cuwan
@@ -124,9 +130,10 @@ ends a running loop with SIGTERM, also while `cuwan run start` still places
 the grid or resumes, then cancels what is left and marks the bot stopped.
 When the process dies without SIGINT, SIGHUP or SIGTERM (`kill -9`, SIGQUIT
 from `Ctrl-\`, a crash, a power loss), its orders stay on the exchange,
-and `cuwan run start` resumes the same run by client order ID. A resume
-that fails, or an audit entry that cannot be written once orders are on
-the exchange, halts the bot as a signal does. When the cuwan folder cannot
+and `cuwan run start` resumes the same run by client order ID. A grid
+that cannot be placed, a resume that fails, or an audit entry that cannot
+be written once orders are on the exchange, halts the bot as a signal
+does. When the cuwan folder cannot
 be written, a halt still sends every cancel, and so does `cuwan run stop`
 when it can open the folder but its saves fail (a full disk, say). Neither
 can record the cancels, the halt or the stop: cuwan names the orders it
@@ -144,8 +151,9 @@ lists every way a loop ends and what each leaves on the exchange.
   flag skips the question. An agent that sets `CUWAN_AGENT=1` gets
   NEEDS_PERSON with the command to hand to you.
 - On macOS the question is a window, which an AI agent in a terminal
-  cannot answer. The window guards cuwan's own program only: a program
-  that runs as you can build its own cuwan, and then the keychain window
+  cannot answer, unless the app the agent runs in has the Accessibility
+  permission or the agent controls the screen. The window guards cuwan's
+  own program only: a program that runs as you can build its own cuwan, and then the keychain window
   is the last stop. Every cuwan command that opens the store reads the key,
   `bot list` as much as `run start`, and its keychain window looks the
   same. Allow a keychain window only for a command you started yourself.
@@ -156,16 +164,24 @@ lists every way a loop ends and what each leaves on the exchange.
   yes, also for `run stop`. To stop a bot from afar, first turn off or
   delete its API key on the exchange's own site or app, so it can place no
   new order, then cancel its orders there; a futures position stays open
-  until you close it there. Stop `cuwan` at the Mac later: with its key
-  turned off, it cannot cancel anything itself.
+  until you close it there. With its key turned off, cuwan cannot cancel
+  anything itself: the loop at the Mac halts after six failed steps, and
+  `cuwan run stop` fails, so the bot stays halted and cannot be started or
+  removed. To clear it at the Mac, turn the key on
+  again, or store a new key of the same account under the same name with
+  `cuwan secret set`, then run `cuwan run stop NAME`.
 - An exchange says where it trades: `--live` or `--testnet`. A bot on a
   futures exchange needs `bot add --leverage`, a whole number from 1 to 20.
 - cuwan refuses a key that can withdraw or transfer funds.
 - Leverage is capped at 20x.
-- The preventive close reads the venue's mark price and fires before the
+- The preventive close runs only while `cuwan run start` runs. Every 5
+  seconds it reads the venue's mark price and closes the bot's own
+  position once the mark has gone 95% of the way from entry to the
   liquidation price: the venue's own, or a bound that assumes the largest
   maintenance margin. It runs before every other rule and cannot be turned
-  off. Spot bots stop and sell back 5% below their range.
+  off. A fast move can pass it between two checks, and once the loop has
+  ended nothing watches the position. Spot bots stop and sell back 5% below
+  their range.
 
 | Position | Entry | Venue liquidation | Leverage | Closes at mark |
 |---|---|---|---|---|
