@@ -47,7 +47,7 @@ them; a close that fails halts the bot and tells you.
 | Hyperliquid perps | Testnet only, until its testnet run is recorded |
 | macOS and Linux, amd64 and arm64 | An archive in every release, with signed checksums |
 | Windows | No build yet: it waits for a Windows key store |
-| Web app, iPhone and iPad app, hosted bots (paid) | Coming soon |
+| Web app and iPhone and iPad app (free for bots on your own computer); hosted bots (paid) | Coming soon |
 
 ## Install
 
