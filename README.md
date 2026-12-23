@@ -149,7 +149,16 @@ lists every way a loop ends and what each leaves on the exchange.
 
 - `run start`, `run stop`, `bot rm` and `secret rm` ask you every time; no
   flag skips the question. An agent that sets `CUWAN_AGENT=1` gets
-  NEEDS_PERSON with the command to hand to you.
+  NEEDS_PERSON with the command and the question to hand to you.
+- The start question now shows every setting of the bot and checks that
+  nothing changed before it starts: LIVE or testnet, the exchange, the
+  symbol, spot or futures with its leverage, the range and levels, the
+  order size and the most the grid can spend, take-profit, stop-loss and
+  the range exit. If the bot, its exchange or the exchange's key changed
+  after you said yes, cuwan starts nothing. `run stop` checks the same,
+  and `bot edit`, `bot rm` and `secret set` of its key are refused while
+  a bot is starting, running or stopping. Details:
+  [SECURITY.md](SECURITY.md#what-the-question-shows).
 - On macOS the question is a window, which an AI agent in a terminal
   cannot answer, unless the app the agent runs in has the Accessibility
   permission or the agent controls the screen. The window guards cuwan's

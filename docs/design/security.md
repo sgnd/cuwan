@@ -51,10 +51,10 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
 - `run start`, `run stop`, `bot rm` and `secret rm` need a person's yes,
   asked every time (`confirm` in `internal/cli/cli.go`). No flag skips it.
 - An agent that says it is one (`CUWAN_AGENT=1`) and a script (output that
-  is not a terminal) get NEEDS_PERSON with the command before any question
-  (`scripted`, `out.JSON`). The audit log's `agent` field reads
-  `CUWAN_AGENT` alone (`out.Agent`): a person's command run inside a tool
-  that reads its output is not an agent's.
+  is not a terminal) get NEEDS_PERSON with the command and the question
+  before any question (`scripted`, `out.JSON`). The audit log's `agent`
+  field reads `CUWAN_AGENT` alone (`out.Agent`): a person's command run
+  inside a tool that reads its output is not an agent's.
 - A terminal cannot tell a person from an agent that drives one. On macOS
   the yes is given in a window (`osascript`, `internal/cli/window.go`), which
   such an agent cannot answer, unless the app it runs in has the
@@ -65,6 +65,16 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   terminal there is no yes, and an agent that drives a terminal can type
   it. The table in [SECURITY.md](../../SECURITY.md) says what each system
   stops.
+- The questions of `run start` and `run stop` show the bot's `terms` (every
+  setting that decides what it trades, and a fingerprint of its exchange
+  record and key) from one read of the store (`load`, `terms` and
+  `startQuestion` in `internal/cli/question.go`). Under the bot's lock, before
+  any order or cancel, a second read must give the same `terms.sum()`
+  (`sameRun` in `internal/cli/run.go`). A run keeps that sum as
+  `meta.plan`; a resume and `run stop --flatten` refuse a run whose sum is
+  no longer the bot's (`canResume`, `flattenMoved`). `bot edit`, `bot rm`
+  and `secret set` take the bot's lock (`holdBot`), and `secret set` keeps
+  the key of a run that is not stopped (`keepRunKeys`).
 - Every end a live run sees cancels the bot's orders first, where the
   exchange answers within 30 seconds, so none waits on the book unwatched
   (`start` and `runLoop` in `internal/cli/run.go`). SIGINT, SIGTERM and

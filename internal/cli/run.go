@@ -51,24 +51,6 @@ var signalLoop = live.SignalLoop
 // to make the write fail.
 var markLoop = live.MarkLoop
 
-// bot loads a bot with its futures flag set from its exchange's market. fit
-// is the error when the bot's leverage does not fit that market.
-func (e *env) bot(name string) (b store.Bot, fit error, err error) {
-	err = e.st.View(func(s *store.State) error {
-		var ok bool
-		if b, ok = s.Bots[name]; !ok {
-			return fmt.Errorf("no bot %q", name)
-		}
-		x, ok := s.Exchanges[b.Exchange]
-		if !ok {
-			return fmt.Errorf("bot %s uses exchange %q, which does not exist", name, b.Exchange)
-		}
-		fit = fitMarket(&b, x)
-		return nil
-	})
-	return b, fit, err
-}
-
 // saver writes the runtime back into the store.
 func (e *env) saver(rt *store.Runtime) live.Saver {
 	return func() error {
@@ -87,21 +69,28 @@ func runStart(args []string) int {
 	return withEnv("run.start", func(e *env) int { return start(e, f) })
 }
 
+// fits checks a loaded bot before a start or a resume.
+func fits(l *loaded) error {
+	if l.fit != nil {
+		return fmt.Errorf("bot %s does not fit its exchange: %w; remove it and run `cuwan bot add` again", l.bot.Name, l.fit)
+	}
+	if l.twin != "" {
+		return fmt.Errorf("bots %q and %q differ only in case and would share one lock on macOS; remove one of them with `cuwan bot rm`", l.bot.Name, l.twin)
+	}
+	return nil
+}
+
 func start(e *env, f *flags) int {
 	ctx := context.Background()
-	bot, fit, err := e.bot(f.pos[0])
+	l, err := e.load(f.pos[0])
+	if err == nil {
+		err = fits(&l)
+	}
 	if err != nil {
 		return out.Fail("run.start", err, 1)
 	}
-	if fit != nil {
-		return out.Fail("run.start", fmt.Errorf("bot %s does not fit its exchange: %w; remove it and run `cuwan bot add` again", bot.Name, fit), 1)
-	}
-	var twin string
-	_ = e.st.View(func(s *store.State) error { twin, _ = caseTwin(s, bot.Name); return nil })
-	if twin != "" {
-		return out.Fail("run.start", fmt.Errorf("bots %q and %q differ only in case and would share one lock on macOS; remove one of them with `cuwan bot rm`", bot.Name, twin), 1)
-	}
-	x, drv, err := e.driver(bot.Exchange)
+	bot := l.bot
+	drv, err := e.open(l.x, l.secret)
 	if err != nil {
 		return out.Fail("run.start", err, 1)
 	}
@@ -112,20 +101,16 @@ func start(e *env, f *flags) int {
 	if f.set["dry-run"] {
 		return dryRun(&bot, t.Price)
 	}
-	if exchangex.TestnetOnly(x.Venue) && !x.Testnet {
-		return out.Fail("run.start", fmt.Errorf("%s runs on its testnet only until its testnet run is recorded; add the exchange with --testnet", x.Venue), 1)
+	if exchangex.TestnetOnly(l.x.Venue) && !l.x.Testnet {
+		return out.Fail("run.start", testnetOnly(l.x.Venue), 1)
 	}
-	size := fmt.Sprintf("%g per order", bot.OrderSize)
-	if bot.OrderSize == 0 {
-		size = fmt.Sprintf("%g quote per order", bot.QuoteAmount)
+	shown := l.terms()
+	if l.running() {
+		if err := canResume(&l.rt, shown); err != nil {
+			return out.Fail("run.start", err, 1)
+		}
 	}
-	lev := "spot"
-	if bot.Futures {
-		lev = fmt.Sprintf("%gx futures", live.CapLeverage(bot.Leverage))
-	}
-	q := fmt.Sprintf("Start live bot %q on %q (%s, %s, %s, %d levels %g-%g) at about %g?",
-		bot.Name, x.Name, x.Venue, lev, size, bot.Levels, bot.Lower, bot.Upper, t.Price)
-	if err := confirm("cuwan run start "+bot.Name, q, "Start"); err != nil {
+	if err := confirm("cuwan run start "+bot.Name, startQuestion(&l, shown, t.Price), "Start"); err != nil {
 		return out.Fail("run.start", err, 1)
 	}
 	// Fail closed: a live run needs a key proven unable to withdraw.
@@ -151,18 +136,26 @@ func start(e *env, f *flags) int {
 		return out.Fail("run.start", fmt.Errorf("cannot write this process's ID for `run stop`: %w; nothing was placed or cancelled", err), 1)
 	}
 
-	var prev store.Runtime
-	had := false
-	_ = e.st.View(func(s *store.State) error { prev, had = s.Runtimes[bot.Name]; return nil })
-	if had && prev.Status != "stopped" {
-		return resume(e, &bot, drv, &prev, sig)
+	// Under the lock nothing in cuwan changes the bot or its key. Read them
+	// once more: what runs is what the person saw, or nothing runs.
+	now, err := e.load(bot.Name)
+	if err == nil {
+		err = sameRun(&l, &now, shown)
+	}
+	if err != nil {
+		return out.Fail("run.start", changed(bot.Name, err.Error()+"; nothing was placed or cancelled"), 1)
+	}
+	if now.running() {
+		return resume(e, &bot, drv, &now.rt, shown, sig)
 	}
 	if bot.Futures {
 		if err := drv.SetLeverage(ctx, bot.Symbol, live.CapLeverage(bot.Leverage)); err != nil {
 			return out.Fail("run.start", err, 1)
 		}
 	}
-	rt := &store.Runtime{Bot: bot.Name, Status: "running", StartedAt: time.Now().UTC(), Meta: map[string]string{}}
+	// The run keeps the sum of what the person saw: a resume and a stop
+	// check against it.
+	rt := &store.Runtime{Bot: bot.Name, Status: "running", StartedAt: time.Now().UTC(), Meta: map[string]string{"plan": shown.sum()}}
 	save := e.saver(rt)
 	err = live.PlaceGrid(ctx, &bot, drv, rt, save, t.Price, func() error { return caught(sig) })
 	if se := (*signalError)(nil); errors.As(err, &se) {
@@ -171,7 +164,7 @@ func start(e *env, f *flags) int {
 	if err != nil {
 		return halt(e, &bot, drv, rt, "the grid could not be placed: "+err.Error())
 	}
-	if err := e.audit("run.start", map[string]any{"bot": bot.Name, "orders": len(rt.Orders)}); err != nil {
+	if err := e.audit("run.start", map[string]any{"bot": bot.Name, "orders": len(rt.Orders), "plan": rt.Meta["plan"]}); err != nil {
 		return halt(e, &bot, drv, rt, "the audit log could not be written after the grid was placed: "+err.Error())
 	}
 	out.Print(os.Stdout, "run.start", map[string]any{"name": bot.Name, "orders": len(rt.Orders), "resumed": false},
@@ -179,13 +172,45 @@ func start(e *env, f *flags) int {
 	return startLoop(e, &bot, drv, rt, sig)
 }
 
+// sameRun checks that a second read of the bot, under its lock, is what the
+// first read showed the person: the same terms, and the same run to resume
+// or none.
+func sameRun(was, now *loaded, shown terms) error {
+	switch {
+	case fits(now) != nil:
+		return fits(now)
+	case now.terms().sum() != shown.sum():
+		return errors.New("its settings, its exchange or the exchange's key are not what the question showed")
+	case now.running() != was.running() || now.rt.Meta["run_id"] != was.rt.Meta["run_id"]:
+		return errors.New("its run is not the one the question showed")
+	}
+	return nil
+}
+
+// canResume checks that a run may resume with the terms shown: it is
+// running, and it started with these terms. A run of cuwan 1.0.0 has no
+// record of its terms; it resumes with the ones shown.
+func canResume(rt *store.Runtime, shown terms) error {
+	if rt.Status != "running" {
+		return fmt.Errorf("bot %s is %s; only a running bot resumes; run `cuwan run stop %s` first", rt.Bot, rt.Status, rt.Bot)
+	}
+	if movedSinceStart(rt, shown) {
+		return fmt.Errorf("bot %s: %w; it does not resume, and nothing was placed or cancelled; put back the key it started with (`cuwan secret set`), or run `cuwan run stop %s`", rt.Bot, errMoved, rt.Bot)
+	}
+	return nil
+}
+
 // resume takes over a running runtime by client order ID. A resume that
 // fails halts the bot: its orders are on the exchange, and nothing would
 // watch them.
-func resume(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, sig <-chan os.Signal) int {
-	if rt.Status != "running" {
-		return out.Fail("run.start", fmt.Errorf("bot %s is %s; only a running bot resumes; run `cuwan run stop %s` first", bot.Name, rt.Status, bot.Name), 1)
+func resume(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, shown terms, sig <-chan os.Signal) int {
+	if err := canResume(rt, shown); err != nil {
+		return out.Fail("run.start", err, 1)
 	}
+	if rt.Meta == nil {
+		rt.Meta = map[string]string{}
+	}
+	rt.Meta["plan"] = shown.sum() // a run of cuwan 1.0.0 gets its record here
 	if err := live.Resume(context.Background(), bot, drv, rt, e.saver(rt)); err != nil {
 		reason := "the resume failed: " + err.Error()
 		if s := caught(sig); s != nil {
@@ -196,7 +221,7 @@ func resume(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, s
 	if err := caught(sig); err != nil {
 		return halt(e, bot, drv, rt, "the start "+err.Error()+" while it resumed the run")
 	}
-	if err := e.audit("run.resume", map[string]any{"bot": bot.Name, "orders": len(rt.Orders)}); err != nil {
+	if err := e.audit("run.resume", map[string]any{"bot": bot.Name, "orders": len(rt.Orders), "plan": rt.Meta["plan"]}); err != nil {
 		return halt(e, bot, drv, rt, "the audit log could not be written after the run was resumed: "+err.Error())
 	}
 	out.Print(os.Stdout, "run.start", map[string]any{"name": bot.Name, "orders": len(rt.Orders), "resumed": true},
@@ -337,35 +362,53 @@ func runStop(args []string) int {
 	if err != nil {
 		return out.Fail("run.stop", err, 2)
 	}
-	q := fmt.Sprintf("Stop live bot %q and cancel its orders?", f.pos[0])
-	if f.set["flatten"] {
-		q = fmt.Sprintf("Stop live bot %q, cancel its orders and close its position?", f.pos[0])
-	}
-	if err := confirm("cuwan run stop "+strings.Join(args, " "), q, "Stop"); err != nil {
-		return out.Fail("run.stop", err, 1)
-	}
-	return withEnv("run.stop", func(e *env) int { return stop(e, f.pos[0], f.set["flatten"]) })
+	name, flatten := f.pos[0], f.set["flatten"]
+	return withEnv("run.stop", func(e *env) int {
+		l, err := e.load(name) // a stop always runs: a bot that no longer fits its market still stops
+		if err != nil {
+			return out.Fail("run.stop", err, 1)
+		}
+		shown := l.terms()
+		if flatten && movedSinceStart(&l.rt, shown) {
+			return out.Fail("run.stop", flattenMoved(name), 1)
+		}
+		if err := confirm("cuwan run stop "+strings.Join(args, " "), stopQuestion(&l, shown, flatten), "Stop"); err != nil {
+			return out.Fail("run.stop", err, 1)
+		}
+		return stop(e, name, flatten, shown)
+	})
 }
 
-func stop(e *env, name string, flatten bool) int {
+// flattenMoved refuses a close on an account the run did not start on: the
+// close would trade a position that is not the bot's.
+func flattenMoved(name string) error {
+	return fmt.Errorf("bot %s: %w; --flatten would close on another account, so nothing was cancelled or closed; run `cuwan run stop %s` without --flatten and close the position on the exchange", name, errMoved, name)
+}
+
+// stop ends a bot's run with the terms the person saw in the question.
+func stop(e *env, name string, flatten bool, shown terms) int {
 	ctx := context.Background()
-	bot, _, err := e.bot(name) // a stop always runs: the flag still follows the market
-	if err != nil {
-		return out.Fail("run.stop", err, 1)
-	}
 	lock, err := takeOver(e.dir, name)
 	if err != nil {
 		return out.Fail("run.stop", err, 1)
 	}
 	defer lock.Unlock()
-	var rt store.Runtime
-	ok := false
-	_ = e.st.View(func(s *store.State) error { rt, ok = s.Runtimes[name]; return nil })
-	if !ok || rt.Status == "stopped" {
+	// The live loop, if one ran, has halted with the key it started with.
+	// What this stop sends goes out with the key read now, under the bot's
+	// lock: it must be the one the question showed.
+	l, err := e.load(name)
+	if err != nil || l.terms().sum() != shown.sum() {
+		return out.Fail("run.stop", changed(name, "this stop cancelled and closed nothing itself (a live loop of the bot, if one ran, halted and cancelled its orders)"), 1)
+	}
+	bot, rt := l.bot, l.rt
+	if !l.running() {
 		out.Print(os.Stdout, "run.stop", map[string]string{"name": name}, name+" is not running")
 		return 0
 	}
-	_, drv, err := e.driver(bot.Exchange)
+	if flatten && movedSinceStart(&rt, shown) {
+		return out.Fail("run.stop", flattenMoved(name), 1)
+	}
+	drv, err := e.open(l.x, l.secret)
 	if err != nil {
 		return out.Fail("run.stop", err, 1)
 	}

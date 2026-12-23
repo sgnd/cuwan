@@ -62,6 +62,11 @@ func exchangeAdd(args []string) int {
 	})
 }
 
+// testnetOnly is the refusal of a venue that trades on its testnet only.
+func testnetOnly(venue string) error {
+	return fmt.Errorf("%s runs on its testnet only until its testnet run is recorded; add the exchange with --testnet", venue)
+}
+
 func contains(xs []string, x string) bool {
 	for _, v := range xs {
 		if v == x {
@@ -106,12 +111,17 @@ func (e *env) driver(name string) (store.Exchange, exchangex.Exchange, error) {
 	if err != nil {
 		return x, nil, err
 	}
+	d, err := e.open(x, secret)
+	return x, d, err
+}
+
+// open opens the venue driver of exchange x with its key, secret.
+func (e *env) open(x store.Exchange, secret string) (exchangex.Exchange, error) {
 	key, sec, ok := strings.Cut(secret, ":")
 	if !ok {
-		return x, nil, fmt.Errorf("secret %s must be KEY:SECRET", x.Secret)
+		return nil, fmt.Errorf("secret %s must be KEY:SECRET", x.Secret)
 	}
-	d, err := openDriver(exchangex.Config{Venue: x.Venue, Market: x.Market, APIKey: key, APISecret: sec, Testnet: x.Testnet, Nonce: e.st.NextNonce})
-	return x, d, err
+	return openDriver(exchangex.Config{Venue: x.Venue, Market: x.Market, APIKey: key, APISecret: sec, Testnet: x.Testnet, Nonce: e.st.NextNonce})
 }
 
 // exchangeTest checks the key: it must read and must not withdraw.

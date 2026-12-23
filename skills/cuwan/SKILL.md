@@ -37,10 +37,11 @@ cuwan run start btc-grid --dry-run        # always allowed; sends nothing
 ## Live (a person's yes)
 
 Starting, stopping and removing need a person's yes. With `CUWAN_AGENT=1`
-cuwan answers NEEDS_PERSON with the command. Show that command to the person;
-they run it and say yes: in cuwan's window on macOS, at their terminal on
-Linux. Never answer that window or question yourself, and never end a live
-loop with a signal or `kill`: hand `cuwan run stop` to the person.
+cuwan answers NEEDS_PERSON with the command and the question it will ask.
+Show both to the person; they run it and say yes: in cuwan's window on
+macOS, at their terminal on Linux. Never answer that window or question
+yourself, and never end a live loop with a signal or `kill`: hand
+`cuwan run stop` to the person.
 
 ```bash
 cuwan run start btc-grid                  # the person runs it; cuwan asks them

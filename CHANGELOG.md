@@ -13,6 +13,12 @@ its highlights; the sections below them give the details. Versions follow
   writes the formula from the signed `checksums.txt` of every release that
   is the highest version, checks it, and pushes it to sgnd/homebrew-tap.
 
+### Security
+
+- The start question now shows every setting of the bot and checks that
+  nothing changed before it starts. The question of `run stop` does the
+  same. NEEDS_PERSON holds the question too.
+
 ## v1.0.0 - 2026-12-21
 
 The first release of cuwan. v0.0.1 was never released: no tag was made,

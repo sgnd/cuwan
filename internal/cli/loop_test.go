@@ -38,10 +38,11 @@ func liveLoop(t *testing.T, fx *fakeEx) (home string, sig chan os.Signal, done c
 	if err != nil {
 		t.Fatal(err)
 	}
-	bot, _, err := e.bot("g")
+	l, err := e.load("g")
 	if err != nil {
 		t.Fatal(err)
 	}
+	bot := l.bot
 	var rt store.Runtime
 	_ = e.st.View(func(s *store.State) error { rt = s.Runtimes["g"]; return nil })
 	lock, err := live.TryLock(home, "g")
@@ -106,6 +107,16 @@ func savedRuntime(t *testing.T) store.Runtime {
 	var rt store.Runtime
 	_ = e.st.View(func(s *store.State) error { rt = s.Runtimes["g"]; return nil })
 	return rt
+}
+
+// shownTerms are bot g's terms as the question of `run stop` shows them.
+func shownTerms(t *testing.T, e *env) terms {
+	t.Helper()
+	l, err := e.load("g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l.terms()
 }
 
 func countCalls(calls []string, name string) int {
@@ -220,7 +231,7 @@ func TestRunStopEndsARunningLoop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if code := stop(e, "g", flatten); code != 0 {
+			if code := stop(e, "g", flatten, shownTerms(t, e)); code != 0 {
 				t.Fatalf("run stop: code %d", code)
 			}
 			if signalled != 1 {
@@ -378,7 +389,8 @@ func TestRunStopReachesAStartPlacingTheGrid(t *testing.T) {
 		if n != 2 {
 			return
 		}
-		go func() { stopped <- stop(e, "g", false) }()
+		shown := shownTerms(t, e)
+		go func() { stopped <- stop(e, "g", false, shown) }()
 		select {
 		case pid := <-signalled:
 			if pid != os.Getpid() {
@@ -600,7 +612,7 @@ func stopOutput(t *testing.T, e *env, flatten bool) (code int, msg, alert string
 	}
 	stdout, stderr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = ow, ew
-	code = stop(e, "g", flatten)
+	code = stop(e, "g", flatten, shownTerms(t, e))
 	os.Stdout, os.Stderr = stdout, stderr
 	_ = ow.Close()
 	_ = ew.Close()

@@ -10,7 +10,7 @@ Always set `CUWAN_AGENT=1`: cuwan then never asks you a question, emits JSON env
 1. Start with `cuwan guide` and `cuwan schema`. Confirm with `cuwan version` / `cuwan doctor`.
 2. Never put secrets on the command line. Use stdin: `printf '%s' "$KEY:$SECRET" | cuwan secret set NAME`.
 3. Secret values in output are `[hidden]` or `[secret:NAME]`. Never ask the user to paste raw keys into chat logs you will echo back.
-4. `cuwan run start`, `run stop`, `bot rm` and `secret rm` need a **person's yes**: in a window on macOS, typed at the terminal on Linux. With `CUWAN_AGENT=1` you get NEEDS_PERSON with the command; hand it to the person. Never answer that window or question yourself, and never end a live loop with a signal or `kill`: hand `cuwan run stop` to the person.
+4. `cuwan run start`, `run stop`, `bot rm` and `secret rm` need a **person's yes**: in a window on macOS, typed at the terminal on Linux. With `CUWAN_AGENT=1` you get NEEDS_PERSON with the command and the question cuwan will ask; hand both to the person. Never answer that window or question yourself, and never end a live loop with a signal or `kill`: hand `cuwan run stop` to the person.
 5. A futures exchange needs `--leverage`, a whole number from 1 to 20.
 6. Do not read or rewrite `~/.cuwan` by hand; do not change `CUWAN_HOME`.
 7. Futures: leverage capped at 20x; the preventive close on the mark price cannot be turned off.

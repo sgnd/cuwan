@@ -35,7 +35,23 @@ func secretSet(args []string) int {
 		return out.Fail("secret.set", fmt.Errorf("no value on stdin (%v)", err), 2)
 	}
 	return withEnv("secret.set", func(e *env) int {
+		// Hold every bot whose exchange trades with this key, so the key
+		// does not change between a start's check and the bot's orders.
+		var bots []string
+		if err := e.st.View(func(s *store.State) error { bots = botsOfKey(s, name); return nil }); err != nil {
+			return out.Fail("secret.set", err, 1)
+		}
+		for _, b := range bots {
+			lock, err := holdBot(e.dir, b)
+			if err != nil {
+				return out.Fail("secret.set", fmt.Errorf("secret %s is the key of bot %q: %w", name, b, err), 1)
+			}
+			defer lock.Unlock()
+		}
 		if err := e.st.Update(func(s *store.State) error {
+			if err := keepRunKeys(s, name, val); err != nil {
+				return err
+			}
 			s.Secrets[name] = val
 			return s.Append(map[string]any{"command": "secret.set", "name": name, "agent": out.Agent()})
 		}); err != nil {
@@ -44,6 +60,40 @@ func secretSet(args []string) int {
 		out.Print(os.Stdout, "secret.set", map[string]string{"name": name, "value": out.Hidden()}, name+" = "+out.Hidden())
 		return 0
 	})
+}
+
+// botsOfKey lists, sorted, the bots whose exchange uses the secret name.
+func botsOfKey(s *store.State, name string) []string {
+	var bots []string
+	for _, b := range s.Bots {
+		if x, ok := s.Exchanges[b.Exchange]; ok && x.Secret == name {
+			bots = append(bots, b.Name)
+		}
+	}
+	sort.Strings(bots)
+	return bots
+}
+
+// keepRunKeys refuses a new value for the secret name while a bot that
+// trades with it is not stopped: its orders and position are on the
+// account of the key its run started with, and a stop or a resume must
+// reach that account. The key the run started with may be put back.
+func keepRunKeys(s *store.State, name, val string) error {
+	for _, b := range botsOfKey(s, name) {
+		rt, ok := s.Runtimes[b]
+		if !ok || rt.Status == "stopped" {
+			continue
+		}
+		bot, x := s.Bots[b], s.Exchanges[s.Bots[b].Exchange]
+		want := rt.Meta["plan"]
+		if want == "" { // a run of cuwan 1.0.0: it trades with the key stored now
+			want = termsOf(bot, x, s.Secrets[name]).sum()
+		}
+		if termsOf(bot, x, val).sum() != want {
+			return fmt.Errorf("secret %s is the key of bot %q, which is %s; stop it first with `cuwan run stop %s`; only the key its run started with can be put back", name, b, rt.Status, b)
+		}
+	}
+	return nil
 }
 
 func isTerminal() bool {

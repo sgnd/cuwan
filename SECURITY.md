@@ -67,8 +67,36 @@ time. No flag skips the question.
 | No window or no terminal | Nothing is done. Over SSH the answer is NEEDS_PERSON. If the window cannot be shown, cuwan says so, apart from a person's no. | Nothing is done. |
 
 An agent that sets `CUWAN_AGENT=1`, and any program whose cuwan output is
-not a terminal, gets NEEDS_PERSON with the command before any question is
-asked. The audit log marks a command as an agent's only by `CUWAN_AGENT`.
+not a terminal, gets NEEDS_PERSON with the command and the question before
+any question is asked. The audit log marks a command as an agent's only by
+`CUWAN_AGENT`.
+
+### What the question shows
+
+The start question now shows every setting of the bot and checks that
+nothing changed before it starts. It is the same text at the terminal, in
+the window and in NEEDS_PERSON.
+
+| Question | It shows |
+|---|---|
+| `run start` | LIVE (real money) or TESTNET, in words; the exchange, its venue and market; the symbol; spot, or futures with its leverage; the range and the levels; the order size and the most the grid can spend; take-profit; stop-loss; what happens when the price leaves the range; the price now |
+| `run start` of a run that is on the exchange | the same, and that it resumes that run, with its number of orders |
+| `run stop`, `run stop --flatten` | the same settings, the number of orders it cancels, and with `--flatten` that it closes the bot's position at the market price |
+
+- Before the first order, the start reads the bot, its exchange and the
+  exchange's key again and compares them with what the question showed.
+  The key is compared by a fingerprint, never by its value. When anything
+  differs (a setting, the exchange, the exchange added again, its key
+  replaced), the start places and cancels nothing and says so; run it
+  again to see the new question. A stop checks the same before it cancels
+  or closes anything.
+- A run keeps the fingerprint of what it started with. A resume of a run
+  whose bot or key is no longer the one it started with is refused, and so
+  is `run stop --flatten`; `run stop` without `--flatten` warns in its
+  question.
+- While a bot is starting, running or stopping, `bot edit` and `bot rm`
+  are refused, and so is `secret set` of its exchange's key. Until the bot
+  is stopped, only the key its run started with can be put back.
 
 ## What ends a live loop
 
