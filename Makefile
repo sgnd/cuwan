@@ -29,7 +29,8 @@ lint: ## gofmt check and go vet
 	CGO_ENABLED=0 go vet ./...
 
 security: ## Known vulnerabilities in the code and its modules (govulncheck)
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	# An exact version, so CI runs the tool that was checked, not whatever is newest; raise it by hand.
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 dist: ## Build release archives and checksums.txt for macOS and Linux into ./dist
 	rm -rf dist && mkdir -p dist
