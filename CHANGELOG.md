@@ -31,6 +31,10 @@ its highlights; the sections below them give the details. Versions follow
   holds the whole question for the person.
 - `secret set` of a key that a bot trades with while it is not stopped
   asks a person and says what changes.
+- `bot edit` and `bot rm` are refused while a start holds the bot. When
+  the price moved more than one grid level after the yes, the start asks
+  again with the new price. A resume, and `run stop --flatten`, are refused
+  when the bot's settings changed since its run started.
 - Names of bots, exchanges and secrets, and symbols, may not hold control
   characters, line breaks or bidi marks.
 - The README, SECURITY.md, CONTRIBUTING.md and the design notes match what
