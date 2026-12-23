@@ -4,9 +4,9 @@ Thank you for helping. Please write issues, pull requests and docs in English.
 
 cuwan is open source under the [AGPL-3.0](LICENSE), and is also sold under a
 [commercial license](COMMERCIAL_LICENSE.md). Before your first pull request
-is merged, please sign the [Contributor License Agreement](CLA.md): type its
-sentence in the pull request description (every commit author signs), and a
-check looks for it. You
+is merged, please sign the [Contributor License Agreement](CLA.md): the
+person who opens the pull request signs in its description, every other
+commit author in a comment on it, and a check looks for it. You
 keep the copyright of what you wrote.
 
 cuwan is a local-first command line for CEX/DEX grid bots. It follows the
@@ -120,8 +120,9 @@ workflow signs with it and writes `checksums.txt.sig`; it stops before it
 publishes anything when the secret is missing or its public key is not on
 the `KEYS` line.
 
-Set it up once, before the first tag, in a terminal in this repository (Go
-and `gh` installed, `gh auth login` done). The private key never appears on
+This was done for v1.0.0, and `KEYS` holds its key. To set it up again,
+run these steps in a terminal in this repository (Go and `gh` installed,
+`gh auth login` done). The private key never appears on
 the screen, on a command line or in a file of the repository:
 
 1. Make the key. The private key goes into the file you name:

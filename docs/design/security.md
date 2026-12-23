@@ -57,8 +57,10 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   that reads its output is not an agent's.
 - A terminal cannot tell a person from an agent that drives one. On macOS
   the yes is given in a window (`osascript`, `internal/cli/window.go`), which
-  such an agent cannot answer; without a window (SSH) there is no yes, and
-  a window that cannot be shown is reported apart from a person's no. On
+  such an agent cannot answer, unless the app it runs in has the
+  Accessibility permission or it controls the screen; without a window
+  (SSH) there is no yes, and a window that cannot be shown is reported
+  apart from a person's no. On
   Linux the yes is typed at `/dev/tty`, never read from stdin; without a
   terminal there is no yes, and an agent that drives a terminal can type
   it. The table in [SECURITY.md](../../SECURITY.md) says what each system
