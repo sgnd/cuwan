@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sgnd/cuwan/internal/live"
 	"github.com/sgnd/cuwan/internal/store"
@@ -69,6 +71,10 @@ type terms struct {
 	StopLoss    float64
 	OnExit      string
 	Account     string // fingerprint of the exchange record and its key
+
+	// RunLower and RunUpper are the range a trail run trades, when it moved
+	// from the bot's own. They are shown, not summed: the run moves them.
+	RunLower, RunUpper float64
 }
 
 func termsOf(b store.Bot, x store.Exchange, secret string) terms {
@@ -87,7 +93,20 @@ func termsOf(b store.Bot, x store.Exchange, secret string) terms {
 	return t
 }
 
-func (l *loaded) terms() terms { return termsOf(l.bot, l.x, l.secret) }
+// terms are the loaded bot's terms, with the range its run trades.
+func (l *loaded) terms() terms { return runTerms(l.bot, l.x, l.secret, l.rt, l.running()) }
+
+// runTerms are a bot's terms, with the range of its run when the run is
+// not stopped and trail moved it.
+func runTerms(b store.Bot, x store.Exchange, secret string, rt store.Runtime, running bool) terms {
+	t := termsOf(b, x, secret)
+	if running {
+		if lo, hi := live.Bounds(&b, &rt); lo != b.Lower || hi != b.Upper {
+			t.RunLower, t.RunUpper = lo, hi
+		}
+	}
+	return t
+}
 
 // account fingerprints the exchange record and its key. Re-adding the
 // exchange or replacing its key changes it; the key itself is not in it.
@@ -152,13 +171,28 @@ func (t terms) lines() []string {
 		fmt.Sprintf("exchange: %q (%s %s, %s)", t.Exchange, t.Venue, t.Market, where),
 		fmt.Sprintf("symbol: %q", t.Symbol),
 		"market: " + market,
-		fmt.Sprintf("range: %g to %g, %d levels", t.Lower, t.Upper, t.Levels),
+		t.rangeLine(),
 		"order size: " + size,
 		t.spend(),
 		"take-profit: " + tp,
 		"stop-loss: " + sl,
 		"on exit: " + onExitText[t.OnExit],
 	}
+}
+
+func (t terms) rangeLine() string {
+	if t.RunLower != 0 || t.RunUpper != 0 {
+		return fmt.Sprintf("range: %g to %g, %d levels (the run's range: trail moved it from %g to %g)", t.RunLower, t.RunUpper, t.Levels, t.Lower, t.Upper)
+	}
+	return fmt.Sprintf("range: %g to %g, %d levels", t.Lower, t.Upper, t.Levels)
+}
+
+// step is the distance between two grid levels.
+func (t terms) step() float64 {
+	if t.Levels < 2 {
+		return 0
+	}
+	return (t.Upper - t.Lower) / float64(t.Levels-1)
 }
 
 var onExitText = map[string]string{
@@ -169,13 +203,17 @@ var onExitText = map[string]string{
 
 // spend is the most the grid can spend: every level bought at its price.
 func (t terms) spend() string {
+	lower, upper := t.Lower, t.Upper
+	if t.RunLower != 0 || t.RunUpper != 0 {
+		lower, upper = t.RunLower, t.RunUpper
+	}
 	total := t.QuoteAmount * float64(t.Levels)
 	if t.OrderSize > 0 {
 		total = 0
 		for i := 0; i < t.Levels; i++ {
-			px := t.Upper
+			px := upper
 			if i < t.Levels-1 {
-				px = t.Lower + (t.Upper-t.Lower)/float64(t.Levels-1)*float64(i)
+				px = lower + (upper-lower)/float64(t.Levels-1)*float64(i)
 			}
 			total += px * t.OrderSize
 		}
@@ -240,6 +278,84 @@ var errMoved = errors.New("this run started with other settings or another key t
 func movedSinceStart(rt *store.Runtime, t terms) bool {
 	plan := rt.Meta["plan"]
 	return plan != "" && plan != t.sum()
+}
+
+// keyQuestion asks for a new value of the secret name while bots that are
+// not stopped trade with it, and says what changes. It is empty when no
+// such run would trade on another key. bound sums what the question shows,
+// so a change before the value is stored is found.
+func keyQuestion(s *store.State, name, val string) (question, bound string) {
+	var blocks, parts []string
+	for _, b := range botsOfKey(s, name) {
+		rt, ok := s.Runtimes[b]
+		if !ok || rt.Status == "stopped" {
+			continue
+		}
+		bot, x := s.Bots[b], s.Exchanges[s.Bots[b].Exchange]
+		was := runTerms(bot, x, s.Secrets[name], rt, true)
+		if termsOf(bot, x, val).sum() == runKey(&rt, was) {
+			continue // the key the run started with, put back
+		}
+		blocks = append(blocks, was.ask(
+			fmt.Sprintf("%s: replace the key in secret %q, which bot %q trades with while it is %s?", was.mode(), name, b, rt.Status),
+			fmt.Sprintf("the new key changes the account behind exchange %q", x.Name),
+			"the run keeps the record of the key it started with: it does not resume, and `run stop --flatten` is refused",
+			fmt.Sprintf("`cuwan run stop %s` then cancels the bot's %s with the new key; it must be a key of the same account", shellArg(b), countOrders(len(liveOrders(&rt))))))
+		parts = append(parts, b, rt.Status, rt.Meta["run_id"], was.sum())
+	}
+	if len(blocks) == 0 {
+		return "", ""
+	}
+	return strings.Join(blocks, "\n"), hashParts(parts...)
+}
+
+// runKey is the sum a run started with. A run of cuwan 1.0.0 has no
+// record: it trades with the key stored now, whose terms are now.
+func runKey(rt *store.Runtime, now terms) string {
+	if plan := rt.Meta["plan"]; plan != "" {
+		return plan
+	}
+	return now.sum()
+}
+
+// plainName reports why a name or value given on the command line cannot
+// be stored: control characters, line breaks and bidi marks would change
+// how a question or a command reads.
+func plainName(what, v string) error {
+	if !utf8.ValidString(v) {
+		return fmt.Errorf("%s %q is not valid UTF-8", what, v)
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) || bidi(r) {
+			return fmt.Errorf("%s %q holds a control character, a line break or a bidi mark", what, v)
+		}
+	}
+	return nil
+}
+
+func bidi(r rune) bool {
+	return r == 0x061C || r == 0x200E || r == 0x200F || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
+}
+
+// shellArg writes s as one shell word for the command in NEEDS_PERSON: as
+// it is when the shell reads it so, in single quotes when it is plain text,
+// and Go-quoted (\n, \u202e) when it holds a character the person could not
+// see, which a store of cuwan 1.0.0 may hold.
+func shellArg(s string) string {
+	safe := s != ""
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-/:@%+=,", r)) {
+			safe = false
+			break
+		}
+	}
+	switch {
+	case safe:
+		return s
+	case plainName("", s) == nil:
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return strconv.Quote(s)
 }
 
 // changed is the error when what a person saw is no longer what would run.

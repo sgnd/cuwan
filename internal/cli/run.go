@@ -110,7 +110,8 @@ func start(e *env, f *flags) int {
 			return out.Fail("run.start", err, 1)
 		}
 	}
-	if err := confirm("cuwan run start "+bot.Name, startQuestion(&l, shown, t.Price), "Start"); err != nil {
+	price, err := askToStart(ctx, &l, shown, drv, t.Price)
+	if err != nil {
 		return out.Fail("run.start", err, 1)
 	}
 	// Fail closed: a live run needs a key proven unable to withdraw.
@@ -157,7 +158,7 @@ func start(e *env, f *flags) int {
 	// check against it.
 	rt := &store.Runtime{Bot: bot.Name, Status: "running", StartedAt: time.Now().UTC(), Meta: map[string]string{"plan": shown.sum()}}
 	save := e.saver(rt)
-	err = live.PlaceGrid(ctx, &bot, drv, rt, save, t.Price, func() error { return caught(sig) })
+	err = live.PlaceGrid(ctx, &bot, drv, rt, save, price, func() error { return caught(sig) })
 	if se := (*signalError)(nil); errors.As(err, &se) {
 		return halt(e, &bot, drv, rt, "the start ended by a signal ("+se.sig.String()+") while it placed the grid")
 	}
@@ -170,6 +171,35 @@ func start(e *env, f *flags) int {
 	out.Print(os.Stdout, "run.start", map[string]any{"name": bot.Name, "orders": len(rt.Orders), "resumed": false},
 		fmt.Sprintf("started %s with %d orders; the loop runs until you stop it", bot.Name, len(rt.Orders)))
 	return startLoop(e, &bot, drv, rt, sig)
+}
+
+// maxAsks bounds how often a start asks again while the price moves.
+const maxAsks = 3
+
+// askToStart asks the person, then reads the price again: the grid is
+// split at the price the person saw. When it moved more than one grid
+// level, the person is asked again with the new price. It returns the
+// price the grid is split at. A resume places no grid and is asked once.
+func askToStart(ctx context.Context, l *loaded, shown terms, drv exchangex.Exchange, price float64) (float64, error) {
+	for asks := 1; ; asks++ {
+		if err := confirm("cuwan run start "+shellArg(l.bot.Name), startQuestion(l, shown, price), "Start"); err != nil {
+			return 0, err
+		}
+		if l.running() {
+			return price, nil
+		}
+		t, err := drv.Ticker(ctx, l.bot.Symbol)
+		if err != nil {
+			return 0, fmt.Errorf("cannot read the price again after the question: %w; nothing was placed", err)
+		}
+		if math.Abs(t.Price-price) <= shown.step() {
+			return t.Price, nil
+		}
+		if asks == maxAsks {
+			return 0, fmt.Errorf("the price moved more than one grid level (%g) after each of %d questions, last from %g to %g; nothing was placed; try again when it is calmer", shown.step(), asks, price, t.Price)
+		}
+		price = t.Price
+	}
 }
 
 // sameRun checks that a second read of the bot, under its lock, is what the
@@ -372,7 +402,11 @@ func runStop(args []string) int {
 		if flatten && movedSinceStart(&l.rt, shown) {
 			return out.Fail("run.stop", flattenMoved(name), 1)
 		}
-		if err := confirm("cuwan run stop "+strings.Join(args, " "), stopQuestion(&l, shown, flatten), "Stop"); err != nil {
+		command := "cuwan run stop " + shellArg(name)
+		if flatten {
+			command += " --flatten"
+		}
+		if err := confirm(command, stopQuestion(&l, shown, flatten), "Stop"); err != nil {
 			return out.Fail("run.stop", err, 1)
 		}
 		return stop(e, name, flatten, shown)

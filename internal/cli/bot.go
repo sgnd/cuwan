@@ -91,6 +91,14 @@ func botSave(cmd string, args []string, create bool) int {
 	if err == nil {
 		_, err = needOne(f, botUsage)
 	}
+	if err == nil && create {
+		err = plainName("bot name", f.pos[0]) // an existing bot keeps its name, also one stored by cuwan 1.0.0
+	}
+	for _, v := range []string{"exchange", "symbol"} {
+		if err == nil && f.set[v] {
+			err = plainName("--"+v, f.vals[v])
+		}
+	}
 	if err != nil {
 		return out.Fail(cmd, err, 2)
 	}
@@ -195,7 +203,7 @@ func botRm(args []string) int {
 	if err != nil {
 		return out.Fail("bot.rm", err, 2)
 	}
-	if err := confirm("cuwan bot rm "+f.pos[0], fmt.Sprintf("Remove bot %q?", f.pos[0]), "Remove"); err != nil {
+	if err := confirm("cuwan bot rm "+shellArg(f.pos[0]), fmt.Sprintf("Remove bot %q?", f.pos[0]), "Remove"); err != nil {
 		return out.Fail("bot.rm", err, 1)
 	}
 	return withEnv("bot.rm", func(e *env) int {

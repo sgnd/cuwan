@@ -23,6 +23,9 @@ func secretSet(args []string) int {
 		return out.Fail("secret.set", errors.New("usage: printf '%s' VALUE | cuwan secret set NAME (the value is read from stdin, never from the command line)"), 2)
 	}
 	name := f.pos[0]
+	if err := plainName("secret name", name); err != nil {
+		return out.Fail("secret.set", err, 2)
+	}
 	if !out.JSON() && isTerminal() {
 		fmt.Fprint(os.Stderr, "value (then Enter): ")
 	}
@@ -35,12 +38,25 @@ func secretSet(args []string) int {
 		return out.Fail("secret.set", fmt.Errorf("no value on stdin (%v)", err), 2)
 	}
 	return withEnv("secret.set", func(e *env) int {
-		// Hold every bot whose exchange trades with this key, so the key
-		// does not change between a start's check and the bot's orders.
+		// A new key under a bot that is not stopped moves its orders and
+		// position out of cuwan's reach, or brings them back: a person
+		// says yes to that, seeing what changes.
 		var bots []string
-		if err := e.st.View(func(s *store.State) error { bots = botsOfKey(s, name); return nil }); err != nil {
+		var question, bound string
+		if err := e.st.View(func(s *store.State) error {
+			bots = botsOfKey(s, name)
+			question, bound = keyQuestion(s, name, val)
+			return nil
+		}); err != nil {
 			return out.Fail("secret.set", err, 1)
 		}
+		if question != "" {
+			if err := confirm("cuwan secret set "+shellArg(name)+" (with the new value on stdin)", question, "Replace"); err != nil {
+				return out.Fail("secret.set", err, 1)
+			}
+		}
+		// Hold every bot whose exchange trades with this key, so the key
+		// does not change between a start's check and the bot's orders.
 		for _, b := range bots {
 			lock, err := holdBot(e.dir, b)
 			if err != nil {
@@ -49,9 +65,10 @@ func secretSet(args []string) int {
 			defer lock.Unlock()
 		}
 		if err := e.st.Update(func(s *store.State) error {
-			if err := keepRunKeys(s, name, val); err != nil {
-				return err
+			if q, b := keyQuestion(s, name, val); q != question || b != bound {
+				return fmt.Errorf("the bots that trade with secret %s changed after the question; nothing was stored; run the command again to see what it would do now", name)
 			}
+			keepRunRecords(s, name)
 			s.Secrets[name] = val
 			return s.Append(map[string]any{"command": "secret.set", "name": name, "agent": out.Agent()})
 		}); err != nil {
@@ -74,26 +91,23 @@ func botsOfKey(s *store.State, name string) []string {
 	return bots
 }
 
-// keepRunKeys refuses a new value for the secret name while a bot that
-// trades with it is not stopped: its orders and position are on the
-// account of the key its run started with, and a stop or a resume must
-// reach that account. The key the run started with may be put back.
-func keepRunKeys(s *store.State, name, val string) error {
+// keepRunRecords writes, for each run of cuwan 1.0.0 that trades with the
+// secret name, the sum of the terms it trades with, before its key
+// changes. The run then does not resume on the new key, and `run stop
+// --flatten` is refused, as for a run that recorded its sum at its start.
+func keepRunRecords(s *store.State, name string) {
 	for _, b := range botsOfKey(s, name) {
 		rt, ok := s.Runtimes[b]
-		if !ok || rt.Status == "stopped" {
+		if !ok || rt.Status == "stopped" || rt.Meta["plan"] != "" {
 			continue
 		}
-		bot, x := s.Bots[b], s.Exchanges[s.Bots[b].Exchange]
-		want := rt.Meta["plan"]
-		if want == "" { // a run of cuwan 1.0.0: it trades with the key stored now
-			want = termsOf(bot, x, s.Secrets[name]).sum()
+		if rt.Meta == nil {
+			rt.Meta = map[string]string{}
 		}
-		if termsOf(bot, x, val).sum() != want {
-			return fmt.Errorf("secret %s is the key of bot %q, which is %s; stop it first with `cuwan run stop %s`; only the key its run started with can be put back", name, b, rt.Status, b)
-		}
+		bot := s.Bots[b]
+		rt.Meta["plan"] = termsOf(bot, s.Exchanges[bot.Exchange], s.Secrets[name]).sum()
+		s.Runtimes[b] = rt
 	}
-	return nil
 }
 
 func isTerminal() bool {
@@ -146,7 +160,7 @@ func secretRm(args []string) int {
 	if err != nil {
 		return out.Fail("secret.rm", err, 2)
 	}
-	if err := confirm("cuwan secret rm "+f.pos[0], fmt.Sprintf("Remove secret %q?", f.pos[0]), "Remove"); err != nil {
+	if err := confirm("cuwan secret rm "+shellArg(f.pos[0]), fmt.Sprintf("Remove secret %q?", f.pos[0]), "Remove"); err != nil {
 		return out.Fail("secret.rm", err, 1)
 	}
 	return withEnv("secret.rm", func(e *env) int {

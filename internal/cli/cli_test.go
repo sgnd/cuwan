@@ -45,6 +45,8 @@ type fakeEx struct {
 	gone     string        // the venue no longer finds the order with this client order ID
 	done     string        // the order with this client order ID filled
 	clock    time.Duration // the venue's clock minus this computer's
+	dead     bool          // the key is turned off at the venue: every cancel fails
+	ticks    []float64     // the prices the next price reads give, one each, before price
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -57,6 +59,9 @@ func (f *fakeEx) px() float64 {
 	return f.price
 }
 func (f *fakeEx) Ticker(context.Context, string) (exchangex.Ticker, error) {
+	if len(f.ticks) > 0 {
+		f.price, f.ticks = f.ticks[0], f.ticks[1:]
+	}
 	return exchangex.Ticker{Price: f.px()}, nil
 }
 func (f *fakeEx) MarkPrice(context.Context, string) (float64, error) { return f.px(), nil }
@@ -107,6 +112,9 @@ func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.
 }
 func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 	f.note("cancel")
+	if f.dead {
+		return errors.New("fake: the key is turned off")
+	}
 	if f.hang != nil {
 		select {
 		case <-ctx.Done():

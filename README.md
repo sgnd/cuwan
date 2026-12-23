@@ -150,7 +150,7 @@ lists every way a loop ends and what each leaves on the exchange.
 - `run start`, `run stop`, `bot rm` and `secret rm` ask you every time; no
   flag skips the question. An agent that sets `CUWAN_AGENT=1` gets
   NEEDS_PERSON with the command and the question to hand to you.
-- The start question now shows every setting of the bot and checks that
+- The start question shows every setting of the bot and checks that
   nothing changed before it starts: LIVE or testnet, the exchange, the
   symbol, spot or futures with its leverage, the range and levels, the
   order size and the most the grid can spend, take-profit, stop-loss and
@@ -178,7 +178,10 @@ lists every way a loop ends and what each leaves on the exchange.
   `cuwan run stop` fails, so the bot stays halted and cannot be started or
   removed. To clear it at the Mac, turn the key on
   again, or store a new key of the same account under the same name with
-  `cuwan secret set`, then run `cuwan run stop NAME`.
+  `cuwan secret set` (it asks you, and says what changes), then run
+  `cuwan run stop NAME`. The bot does not resume on the new key, and
+  `run stop --flatten` is refused for it: close a futures position on the
+  exchange.
 - An exchange says where it trades: `--live` or `--testnet`. A bot on a
   futures exchange needs `bot add --leverage`, a whole number from 1 to 20.
 - cuwan refuses a key that can withdraw or transfer funds.

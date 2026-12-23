@@ -56,7 +56,8 @@ back a whole older copy of `store.sealed`, and that copy opens unnoticed.
 ## The person's yes
 
 `cuwan run start`, `run stop`, `bot rm` and `secret rm` ask a person every
-time. No flag skips the question.
+time, and so does `secret set` of a key that a bot trades with while it is
+not stopped. No flag skips the question.
 
 | | macOS | Linux |
 |---|---|---|
@@ -73,30 +74,45 @@ any question is asked. The audit log marks a command as an agent's only by
 
 ### What the question shows
 
-The start question now shows every setting of the bot and checks that
-nothing changed before it starts. It is the same text at the terminal, in
-the window and in NEEDS_PERSON.
+The start question shows every setting of the bot and checks that nothing
+changed before it starts. It is the same text at the terminal, in the
+window and in NEEDS_PERSON.
 
 | Question | It shows |
 |---|---|
 | `run start` | LIVE (real money) or TESTNET, in words; the exchange, its venue and market; the symbol; spot, or futures with its leverage; the range and the levels; the order size and the most the grid can spend; take-profit; stop-loss; what happens when the price leaves the range; the price now |
-| `run start` of a run that is on the exchange | the same, and that it resumes that run, with its number of orders |
+| `run start` of a run that is on the exchange | the same, and that it resumes that run, with its number of orders; for a `trail` run, the range the run trades |
 | `run stop`, `run stop --flatten` | the same settings, the number of orders it cancels, and with `--flatten` that it closes the bot's position at the market price |
+| `secret set` of a key that a bot trades with while it is not stopped | the bot's settings, that the account behind its exchange changes, and what the run can still do |
 
 - Before the first order, the start reads the bot, its exchange and the
   exchange's key again and compares them with what the question showed.
   The key is compared by a fingerprint, never by its value. When anything
   differs (a setting, the exchange, the exchange added again, its key
   replaced), the start places and cancels nothing and says so; run it
-  again to see the new question. A stop checks the same before it cancels
-  or closes anything.
+  again to see the new question.
+- After the yes, the start reads the price again. When it moved more than
+  one grid level, cuwan asks again with the new price; the grid is split
+  at the price the person saw.
+- `run stop` first ends the bot's live loop, if one runs: the loop halts
+  and cancels the bot's orders with the key it started with. Then, under
+  the bot's lock, the stop checks the same as the start before it cancels
+  or closes anything itself.
 - A run keeps the fingerprint of what it started with. A resume of a run
   whose bot or key is no longer the one it started with is refused, and so
   is `run stop --flatten`; `run stop` without `--flatten` warns in its
   question.
 - While a bot is starting, running or stopping, `bot edit` and `bot rm`
-  are refused, and so is `secret set` of its exchange's key. Until the bot
-  is stopped, only the key its run started with can be put back.
+  are refused, and so is `secret set` of its exchange's key.
+- While a bot is not stopped, `secret set` of its exchange's key asks a
+  person, as `run stop` does, and says what changes. The run keeps the
+  record of the key it started with, so it does not resume on the new key
+  and `run stop --flatten` is refused; `run stop` cancels the bot's orders
+  with the new key and clears the bot. Putting back the key the run
+  started with asks nothing.
+- Names of bots, exchanges and secrets, and symbols, may not hold control
+  characters, line breaks or bidi marks. The command in NEEDS_PERSON
+  quotes a name the shell would read another way.
 
 ## What ends a live loop
 

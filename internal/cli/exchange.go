@@ -25,6 +25,12 @@ func exchangeAdd(args []string) int {
 	if err == nil {
 		_, err = needOne(f, "cuwan exchange add NAME --venue binance|hyperliquid --secret SECRET (--live | --testnet) [--market spot|usdm|perp]")
 	}
+	if err == nil {
+		err = plainName("exchange name", f.pos[0])
+	}
+	if err == nil {
+		err = plainName("--secret", f.vals["secret"])
+	}
 	if err == nil && f.set["live"] == f.set["testnet"] {
 		err = errors.New("say where it trades: --live (real money) or --testnet")
 	}

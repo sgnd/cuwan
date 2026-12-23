@@ -23,6 +23,10 @@ its highlights; the sections below them give the details. Versions follow
 - The start question now shows every setting of the bot and checks that
   nothing changed before it starts. The question of `run stop` does the
   same. NEEDS_PERSON holds the question too.
+- `secret set` of a key that a bot trades with while it is not stopped
+  asks a person and says what changes.
+- Names of bots, exchanges and secrets, and symbols, may not hold control
+  characters, line breaks or bidi marks.
 
 ## v1.0.0 - 2026-12-21
 

@@ -73,8 +73,13 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   (`sameRun` in `internal/cli/run.go`). A run keeps that sum as
   `meta.plan`; a resume and `run stop --flatten` refuse a run whose sum is
   no longer the bot's (`canResume`, `flattenMoved`). `bot edit`, `bot rm`
-  and `secret set` take the bot's lock (`holdBot`), and `secret set` keeps
-  the key of a run that is not stopped (`keepRunKeys`).
+  and `secret set` take the bot's lock (`holdBot`). A new key under a run
+  that is not stopped needs a person's yes to a question that says what
+  changes (`keyQuestion`), checked again under the locks; the run keeps
+  the sum it started with (`keepRunRecords` writes one for a run of
+  cuwan 1.0.0). After the yes, `askToStart` reads the price again and asks
+  again when it moved more than one grid level. Names given on the command
+  line are checked by `plainName`; NEEDS_PERSON quotes them (`shellArg`).
 - Every end a live run sees cancels the bot's orders first, where the
   exchange answers within 30 seconds, so none waits on the book unwatched
   (`start` and `runLoop` in `internal/cli/run.go`). SIGINT, SIGTERM and

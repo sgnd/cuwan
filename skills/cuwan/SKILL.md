@@ -72,7 +72,7 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 - `cuwan schema`: the command list and the guard values
 - `cuwan secret list`: list secret names
 - `cuwan secret rm`: remove a secret no exchange uses (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
-- `cuwan secret set`: store a secret read from stdin
+- `cuwan secret set`: store a secret read from stdin (a key that a bot which is not stopped trades with needs a person's yes; an agent gets NEEDS_PERSON)
 - `cuwan secret show`: say whether a secret exists, as [hidden]
 - `cuwan version`: print the version
 

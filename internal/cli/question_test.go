@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sgnd/cuwan/internal/exchangex"
 	"github.com/sgnd/cuwan/internal/live"
 	"github.com/sgnd/cuwan/internal/out"
 	"github.com/sgnd/cuwan/internal/store"
@@ -17,6 +18,12 @@ import (
 // NEEDS_PERSON message.
 func threeQuestions(t *testing.T, args ...string) (tty, window, hint string) {
 	t.Helper()
+	return threeQuestionsIn(t, "", args...)
+}
+
+// threeQuestionsIn is threeQuestions with in on stdin each time.
+func threeQuestionsIn(t *testing.T, in string, args ...string) (tty, window, hint string) {
+	t.Helper()
 	prevScripted, prevTTY, prevWindow := scripted, openTTY, askInWindow
 	t.Cleanup(func() { scripted, openTTY, askInWindow = prevScripted, prevTTY, prevWindow })
 	term := &fakeTTY{in: strings.NewReader("n\n")}
@@ -24,15 +31,15 @@ func threeQuestions(t *testing.T, args ...string) (tty, window, hint string) {
 	openTTY = func() (io.ReadWriteCloser, error) { return term, nil }
 	askInWindow = func(q, _ string) (bool, error) { window = q; return false, nil }
 	onOS(t, "linux")
-	if code, e := call(t, args...); code == 0 {
+	if code, e := callIn(t, in, args...); code == 0 {
 		t.Fatalf("%v: a no went ahead: %+v", args, e)
 	}
 	onOS(t, "darwin")
-	if code, e := call(t, args...); code == 0 {
+	if code, e := callIn(t, in, args...); code == 0 {
 		t.Fatalf("%v: a no went ahead: %+v", args, e)
 	}
 	scripted = out.JSON // the agent: CUWAN_AGENT=1, set by setup
-	_, e := call(t, args...)
+	_, e := callIn(t, in, args...)
 	return strings.TrimSuffix(term.out.String(), " [y/N] "), window, e.Error
 }
 
@@ -231,25 +238,264 @@ func TestNothingChangesUnderAHeldBot(t *testing.T) {
 	})
 }
 
-// The key under a bot that is not stopped cannot be replaced, so `run
-// stop` and a resume reach the account the run started on. Putting back
-// the key the run started with is allowed.
+// The key under a bot that is not stopped is replaced only after a
+// person's yes, to a question that says what changes. An agent gets
+// NEEDS_PERSON, a person's no changes nothing, and putting back the key
+// the run started with needs no question.
 func TestSecretSetKeepsTheKeyOfARun(t *testing.T) {
 	fx := &fakeEx{perms: permsTrade}
-	setup(t, fx)
-	asPerson(t, "y")
-	if code, e := call(t, "run", "start", "g"); code != 0 {
-		t.Fatalf("start: %+v", e)
+	startedRun(t, fx)
+	scripted = out.JSON // the agent
+	code, e := callIn(t, "NEWKEY:NEWSECRET\n", "secret", "set", "k")
+	if code == 0 || !strings.Contains(e.Error, "NEEDS_PERSON") || !strings.Contains(e.Error, `"g"`) {
+		t.Errorf("an agent replaced the key under a running bot: %d %+v", code, e)
 	}
-	if code, e := callIn(t, "NEWKEY:NEWSECRET\n", "secret", "set", "k"); code == 0 || !strings.Contains(e.Error, `"g"`) {
-		t.Errorf("the key under a running bot was replaced: %d %+v", code, e)
+	asPerson(t, "n")
+	if code, e := callIn(t, "NEWKEY:NEWSECRET\n", "secret", "set", "k"); code == 0 {
+		t.Errorf("a no replaced the key: %+v", e)
 	}
+	keyIs(t, "FAKEKEY:FAKESECRET")
 	changeStore(t, func(s *store.State) { s.Secrets["k"] = "OTHERKEY:OTHERSECRET" }) // as an earlier cuwan could
+	scripted = out.JSON
 	if code, e := callIn(t, "FAKEKEY:FAKESECRET\n", "secret", "set", "k"); code != 0 {
 		t.Errorf("putting back the run's key was refused: %d %+v", code, e)
 	}
 	if code, e := callIn(t, "spare\n", "secret", "set", "unused"); code != 0 {
 		t.Errorf("a secret no bot uses: %d %+v", code, e)
+	}
+}
+
+// keyIs checks the stored value of secret k.
+func keyIs(t *testing.T, want string) {
+	t.Helper()
+	e, _ := newEnv()
+	_ = e.st.View(func(s *store.State) error {
+		if s.Secrets["k"] != want {
+			t.Errorf("secret k changed")
+		}
+		return nil
+	})
+}
+
+// The README's way to clear a bot whose key was turned off at the
+// exchange: its cancels fail, so the bot stays as it is; a person stores a
+// new key of the same account under the same name, then `run stop` clears
+// the bot. The run keeps what it started with, so it does not resume and
+// `--flatten` is refused.
+func TestKeyTurnedOffAtTheExchange(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	prevOpen := openDriver
+	t.Cleanup(func() { openDriver = prevOpen })
+	openDriver = func(c exchangex.Config) (exchangex.Exchange, error) { fx.dead = c.APIKey == "FAKEKEY"; return fx, nil }
+	if code, e := call(t, "run", "stop", "g"); code == 0 {
+		t.Fatalf("a stop with a key that is turned off: %+v", e)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Fatalf("status %q", rt.Status)
+	}
+	tty, window, hint := threeQuestionsIn(t, "NEWKEY:NEWSECRET\n", "secret", "set", "k")
+	sameEverywhere(t, tty, window, hint, []string{
+		"LIVE", "replace the key", `"k"`, `"g"`, `"fx"`, `"BTCUSDT"`, "does not resume", "--flatten",
+	}, nil)
+	asPerson(t, "y")
+	if code, e := callIn(t, "NEWKEY:NEWSECRET\n", "secret", "set", "k"); code != 0 {
+		t.Fatalf("a person's new key was refused: %+v", e)
+	}
+	keyIs(t, "NEWKEY:NEWSECRET")
+	if code, e := call(t, "run", "start", "g"); code == 0 || !strings.Contains(e.Error, "started with other settings or another key") {
+		t.Errorf("resume with the new key: %d %+v", code, e)
+	}
+	if code, e := call(t, "run", "stop", "g", "--flatten"); code == 0 || fx.closes != 0 {
+		t.Errorf("flatten with the new key: %d %+v", code, e)
+	}
+	fx.calls = nil
+	if code, e := call(t, "run", "stop", "g"); code != 0 {
+		t.Fatalf("stop with the new key: %+v", e)
+	}
+	if n := countCalls(fx.calls, "cancel"); n != 5 {
+		t.Errorf("cancels %d, want the 5 grid orders: %v", n, fx.calls)
+	}
+	if rt := savedRuntime(t); rt.Status != "stopped" {
+		t.Errorf("status %q", rt.Status)
+	}
+	if code, e := call(t, "bot", "rm", "g"); code != 0 {
+		t.Errorf("bot rm after the stop: %+v", e)
+	}
+}
+
+// The question of `secret set` is bound like the others: a change to the
+// bot while it is open stores nothing.
+func TestSecretSetFailsWhenTheBotChangesAfterTheQuestion(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	startedRun(t, fx)
+	yesAfter(t, changes["symbol"])
+	if code, e := callIn(t, "NEWKEY:NEWSECRET\n", "secret", "set", "k"); code == 0 || !strings.Contains(e.Error, "changed after the question") {
+		t.Errorf("%d %+v", code, e)
+	}
+	keyIs(t, "FAKEKEY:FAKESECRET")
+}
+
+// A run of cuwan 1.0.0 has no record of what it started with: setting its
+// key to the value stored already needs no question, and a new key, once a
+// person said yes, leaves the run a record of the old key, so it does not
+// resume on the new one.
+func TestSecretSetOnARunOfAnEarlierCuwan(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	startedRun(t, fx)
+	changeStore(t, func(s *store.State) { rt := s.Runtimes["g"]; delete(rt.Meta, "plan"); s.Runtimes["g"] = rt })
+	scripted = out.JSON
+	if code, e := callIn(t, "FAKEKEY:FAKESECRET\n", "secret", "set", "k"); code != 0 {
+		t.Errorf("the same key again: %d %+v", code, e)
+	}
+	asPerson(t, "y")
+	if code, e := callIn(t, "NEWKEY:NEWSECRET\n", "secret", "set", "k"); code != 0 {
+		t.Fatalf("a person's new key: %+v", e)
+	}
+	if code, e := call(t, "run", "start", "g"); code == 0 || !strings.Contains(e.Error, "started with other settings or another key") {
+		t.Errorf("resume on the new key: %d %+v", code, e)
+	}
+}
+
+// A run that appears between the question and the start (the question
+// offered a new grid), and a bot that stops fitting its exchange, fail the
+// start under the lock, before anything is sent.
+func TestStartFailsWhenTheRunOrTheFitChangesAfterTheQuestion(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, change func(s *store.State)
+	}{
+		"a run appears": {nil, func(s *store.State) {
+			s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "other"}}
+		}},
+		"leverage over the cap": {
+			func(s *store.State) { b := s.Bots["g"]; b.Leverage = 20; s.Bots["g"] = b },
+			func(s *store.State) { b := s.Bots["g"]; b.Leverage = 25; s.Bots["g"] = b },
+		},
+		"a bot whose name differs only in case": {nil, func(s *store.State) { b := s.Bots["g"]; b.Name = "G"; s.Bots["G"] = b }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade}
+			setup(t, fx)
+			if c.before != nil {
+				changeStore(t, c.before)
+			}
+			yesAfter(t, c.change)
+			code, e := call(t, "run", "start", "g")
+			if code == 0 || !strings.Contains(e.Error, "changed after the question") {
+				t.Errorf("%d %+v", code, e)
+			}
+			noOrderSent(t, fx, name)
+		})
+	}
+}
+
+// A run that halts between the resume question and the resume is not
+// resumed, and nothing of it is cancelled by the start.
+func TestResumeRefusedWhenTheRunHaltsAfterTheQuestion(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	yesAfter(t, func(s *store.State) { rt := s.Runtimes["g"]; rt.Status = "halted"; s.Runtimes["g"] = rt })
+	if code, e := call(t, "run", "start", "g"); code == 0 || !strings.Contains(e.Error, "only a running bot resumes") {
+		t.Errorf("%d %+v", code, e)
+	}
+	noOrderSent(t, fx, "resume")
+	if rt := savedRuntime(t); rt.Status != "halted" || len(rt.Orders) != 5 {
+		t.Errorf("runtime %+v", rt)
+	}
+}
+
+// Names and values come from whoever adds a bot or an exchange, which may
+// be an agent. Control characters, line breaks and bidi marks are refused,
+// so no name can change how a question or a command reads. A store that
+// already holds such a name still opens.
+func TestNamesWithControlCharactersAreRefused(t *testing.T) {
+	setup(t, &fakeEx{perms: permsTrade})
+	for _, odd := range []string{"a\nb", "a\rb", "a\x07b", "a\x7fb", "a\u0085b", "a\u202eb", "a\u200fb", "a\u2066b", "a\u061cb", "a\xffb"} {
+		for _, a := range [][]string{
+			{"bot", "add", odd, "--exchange", "fx", "--symbol", "S", "--lower", "1", "--upper", "5", "--levels", "4", "--order-size", "1", "--leverage", "3"},
+			{"bot", "add", "b", "--exchange", "fx", "--symbol", odd, "--lower", "1", "--upper", "5", "--levels", "4", "--order-size", "1", "--leverage", "3"},
+			{"bot", "edit", "g", "--symbol", odd},
+			{"exchange", "add", odd, "--venue", "binance", "--secret", "k", "--live"},
+		} {
+			if code, e := call(t, a...); code != 2 {
+				t.Errorf("%q accepted: %d %+v", a, code, e)
+			}
+		}
+	}
+	changeStore(t, func(s *store.State) { b := s.Bots["g"]; b.Name = "g\u202ex"; s.Bots[b.Name] = b })
+	if code, e := call(t, "bot", "list"); code != 0 || len(e.Data.([]any)) != 2 {
+		t.Errorf("a store with an odd name: %d %+v", code, e)
+	}
+}
+
+// The command in NEEDS_PERSON quotes a name the shell would read another
+// way, so the person runs the command for that bot and no other.
+func TestNeedsPersonQuotesTheName(t *testing.T) {
+	setup(t, &fakeEx{perms: permsTrade})
+	for name, want := range map[string]string{
+		"g x$(y)": "cuwan run start 'g x$(y)'",
+		"it's":    `cuwan run start 'it'\''s'`,
+		"g\nx":    `cuwan run start "g\nx"`,
+	} {
+		changeStore(t, func(s *store.State) { b := s.Bots["g"]; b.Name = name; s.Bots[name] = b })
+		_, e := call(t, "run", "start", name)
+		if !strings.Contains(e.Error, "NEEDS_PERSON: a person runs this: "+want+"\n") {
+			t.Errorf("%q: %s", name, e.Error)
+		}
+		changeStore(t, func(s *store.State) { delete(s.Bots, name) })
+	}
+}
+
+// The grid is split at the price the person saw. When the price moves more
+// than one grid level before the orders go out, the person is asked again
+// with the new price; within one level the start goes ahead at the new one.
+func TestPriceMovedAfterTheYes(t *testing.T) {
+	t.Run("more than one level", func(t *testing.T) {
+		fx := &fakeEx{perms: permsTrade, ticks: []float64{100, 120}}
+		setup(t, fx)
+		onOS(t, "darwin")
+		var asked []string
+		prevScripted, prevWindow := scripted, askInWindow
+		t.Cleanup(func() { scripted, askInWindow = prevScripted, prevWindow })
+		scripted = func() bool { return false }
+		askInWindow = func(q, _ string) (bool, error) { asked = append(asked, q); return len(asked) == 1, nil }
+		if code, e := call(t, "run", "start", "g"); code == 0 {
+			t.Errorf("started after a no: %+v", e)
+		}
+		if len(asked) != 2 || !strings.Contains(asked[1], "price now: about 120") {
+			t.Errorf("questions %q", asked)
+		}
+		noOrderSent(t, fx, "moved")
+	})
+	t.Run("within one level", func(t *testing.T) {
+		fx := &fakeEx{perms: permsTrade, ticks: []float64{100, 103}}
+		setup(t, fx)
+		asPerson(t, "y")
+		if code, e := call(t, "run", "start", "g"); code != 0 {
+			t.Fatalf("%+v", e)
+		}
+		for _, r := range fx.orders {
+			if r.Price == 100 && r.Side != "buy" {
+				t.Errorf("the order at 100 is a %s: the grid was split at the price before the yes", r.Side)
+			}
+		}
+	})
+}
+
+// A trail run trades a range that moved with the price. Its resume and stop
+// questions show that range, not only the bot's own.
+func TestTrailRunQuestionsShowTheRunRange(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	setup(t, fx)
+	changeStore(t, func(s *store.State) { b := s.Bots["g"]; b.OnExit = live.OnExitTrail; s.Bots["g"] = b })
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	changeStore(t, func(s *store.State) { rt := s.Runtimes["g"]; rt.Meta["trail_shift"] = "5"; s.Runtimes["g"] = rt })
+	for _, a := range [][]string{{"run", "start", "g"}, {"run", "stop", "g"}} {
+		tty, window, hint := threeQuestions(t, a...)
+		sameEverywhere(t, tty, window, hint, []string{"95 to 115"}, nil)
 	}
 }
 
