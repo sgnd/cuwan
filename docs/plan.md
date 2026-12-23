@@ -47,7 +47,7 @@ On `main`, and in v1.0.0 (see the README to install it).
 | Guards | Leverage is at most 20x. On futures, a reduce-only close is sent before the liquidation price; on spot, a bot sells back what it bought and stops 5% below its range. Six failed steps in a row halt the bot and cancel its orders. None of these can be turned off. |
 | Read | `orders`, `positions` and `balance` read the exchange. `audit` lists what cuwan did and who asked. |
 | Agents | `CUWAN_AGENT=1` gives JSON. With `CUWAN_AGENT=1`, or without a terminal, an agent gets `NEEDS_PERSON` for a live run. On macOS the person's yes is given in a window; on Linux an agent that drives a terminal can type it (a known limit, see SECURITY.md). `guide install` writes the cuwan skill for Claude Code, Codex, Cursor and Gemini CLI; `schema` lists every command. |
-| No telemetry | The CLI talks only to the exchanges you add. A test fails when its code names any other host. |
+| No telemetry | The CLI talks only to the exchanges you add. A test fails when a URL written in the CLI's Go code names any other host. |
 | Platforms | macOS and Linux, amd64 and arm64. |
 
 ## Comes next

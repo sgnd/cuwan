@@ -1,12 +1,16 @@
 package ci
 
 import (
+	"go/scanner"
+	"go/token"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -24,31 +28,57 @@ var exchangeHosts = map[string]bool{
 	"api.hyperliquid-testnet.xyz": true,
 }
 
-var urlHost = regexp.MustCompile(`(?i)\b(?:https?|wss?)://([a-z0-9.\-]+)`)
+var urlRef = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'\x60<>]+`)
 
-// codeHosts returns every host named in a URL in the non-test Go code under
-// cmd and internal, with comment lines left out.
+// hostsIn returns the host of every URL in s, read the way Go's net/url
+// reads it, so "https://api.binance.com@other.host/" yields other.host.
+func hostsIn(s string) []string {
+	var out []string
+	for _, ref := range urlRef.FindAllString(s, -1) {
+		u, err := url.Parse(ref)
+		if err != nil || u.Hostname() == "" {
+			out = append(out, "unparsable:"+ref)
+			continue
+		}
+		out = append(out, strings.ToLower(u.Hostname()))
+	}
+	return out
+}
+
+// codeHosts returns every host named in a URL inside a string literal of the
+// non-test Go code under cmd, internal and skills (skills is built into the
+// binary). Comments are not read: go/scanner hands back literals only.
 func codeHosts(t *testing.T) map[string][]string {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(here), "..", "..")
 	hosts := map[string][]string{}
-	for _, dir := range []string{"cmd", "internal"} {
+	for _, dir := range []string{"cmd", "internal", "skills"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
 			}
-			b, err := os.ReadFile(path)
+			src, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
 			rel, _ := filepath.Rel(root, path)
-			for _, line := range strings.Split(string(b), "\n") {
-				if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			fset := token.NewFileSet()
+			var sc scanner.Scanner
+			sc.Init(fset.AddFile(path, -1, len(src)), src, nil, 0)
+			for {
+				_, tok, lit := sc.Scan()
+				if tok == token.EOF {
+					break
+				}
+				if tok != token.STRING {
 					continue
 				}
-				for _, m := range urlHost.FindAllStringSubmatch(line, -1) {
-					h := strings.ToLower(m[1])
+				v, err := strconv.Unquote(lit)
+				if err != nil {
+					v = lit
+				}
+				for _, h := range hostsIn(v) {
 					hosts[h] = append(hosts[h], rel)
 				}
 			}
@@ -61,12 +91,14 @@ func codeHosts(t *testing.T) map[string][]string {
 	return hosts
 }
 
-// The CLI talks only to the exchanges a person adds: its code names no other
-// host (docs/plan.md, "No telemetry").
+// The CLI talks only to the exchanges a person adds: no URL written in its Go
+// code names another host (docs/plan.md, "No telemetry").
 func TestTheCLINamesOnlyExchangeHosts(t *testing.T) {
 	hosts := codeHosts(t)
-	if len(hosts) == 0 {
-		t.Fatal("found no host at all; the scan is broken")
+	for h := range exchangeHosts {
+		if len(hosts[h]) == 0 {
+			t.Errorf("the scan did not find %s, which the code uses; the scan is broken", h)
+		}
 	}
 	var bad []string
 	for h, files := range hosts {
@@ -80,15 +112,17 @@ func TestTheCLINamesOnlyExchangeHosts(t *testing.T) {
 	}
 }
 
-// The scan catches what it must: a cuwan or Efolusi host in a string.
+// The scan catches what it must: a cuwan or Efolusi host in a string, also
+// behind a user-info part that names an exchange.
 func TestTheHostScanCatchesAnOwnHost(t *testing.T) {
-	for _, line := range []string{
-		`u := "https://api.cuwan.efolusi.com/v1/ping"`,
-		`dial("wss://relay.efolusi.com")`,
+	for _, v := range []string{
+		"https://api.cuwan.efolusi.com/v1/ping",
+		"wss://relay.efolusi.com",
+		"https://api.binance.com@api.efolusi.com/",
 	} {
-		m := urlHost.FindStringSubmatch(line)
-		if m == nil || exchangeHosts[strings.ToLower(m[1])] {
-			t.Errorf("the scan missed the host in %s", line)
+		hs := hostsIn(v)
+		if len(hs) != 1 || exchangeHosts[hs[0]] {
+			t.Errorf("the scan missed the host in %s: %v", v, hs)
 		}
 	}
 }
