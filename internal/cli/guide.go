@@ -15,7 +15,7 @@ import (
 	"github.com/sgnd/cuwan/internal/store"
 )
 
-const guideText = `cuwan agent playbook
+const guideText = `Cuwan agent playbook
 
 1. Set CUWAN_AGENT=1: JSON out, no prompts, a missing yes is an error.
 2. cuwan schema lists every command; cuwan doctor checks the folder, the key store

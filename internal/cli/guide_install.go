@@ -25,7 +25,7 @@ type skillFile struct {
 
 const guideInstallUsage = `usage: cuwan guide install [--project] [--dry-run]
 
-Adds the cuwan skill (cuwan/SKILL.md) to ~/.claude/skills (Claude Code) and
+Adds the Cuwan skill (cuwan/SKILL.md) to ~/.claude/skills (Claude Code) and
 ~/.agents/skills (Codex, Cursor, Gemini CLI and others). --project writes
 into the current folder instead. A changed old copy is kept as .bak.
 An AI agent may run --project and --dry-run; the home-wide install needs a

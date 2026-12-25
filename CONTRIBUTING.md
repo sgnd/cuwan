@@ -2,15 +2,15 @@
 
 Thank you for helping. Please write issues, pull requests and docs in English.
 
-cuwan is open source under the [AGPL-3.0](LICENSE), and is also sold under a
+Cuwan is open source under the [AGPL-3.0](LICENSE), and is also sold under a
 [commercial license](COMMERCIAL_LICENSE.md). Before your first pull request
 is merged, please sign the [Contributor License Agreement](CLA.md): the
 person who opens the pull request signs in its description, every other
 commit author in a comment on it, and a check looks for it. You
 keep the copyright of what you wrote.
 
-cuwan is a local-first command line for CEX/DEX grid bots. It follows the
-same architecture ideas as [komando](https://github.com/sgnd/komando): one
+Cuwan is a local-first command line for CEX/DEX grid bots. It follows the
+same architecture ideas as [Komando](https://github.com/sgnd/komando): one
 static binary, a sealed local store, secrets out of sight, safe by default,
 for people and AI agents.
 
@@ -101,7 +101,7 @@ the release is out but the formula is not. Then, in a clone of
 sgnd/homebrew-tap, write the formula with
 `scripts/homebrew-formula.sh vX.Y.Z checksums.txt >Formula/cuwan.rb` from
 that release's `checksums.txt` and open a pull request on the tap, where
-its own check runs. Push release tags one at a time: two cuwan release runs never
+its own check runs. Push release tags one at a time: two Cuwan release runs never
 overlap, but GitHub keeps only one waiting run. To make a new key:
 `ssh-keygen -t ed25519 -N "" -f KEY`, add `KEY.pub` as a deploy key with
 write access on the tap, store `KEY` with

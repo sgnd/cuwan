@@ -6,9 +6,9 @@ See also [SECURITY.md](../../SECURITY.md) and [guard.md](guard.md).
 
 Someone who can read `~/.cuwan` but has no store key must not recover an API
 key or a wallet key. A changed, moved or dropped part of the store must fail
-to open, never decrypt to something else. An AI agent driving cuwan must not
+to open, never decrypt to something else. An AI agent driving Cuwan must not
 be able to place a live order, remove data or switch off a guard without a
-person's yes. On macOS this holds for cuwan's own program, with the
+person's yes. On macOS this holds for Cuwan's own program, with the
 keychain window as the last stop; on Linux an agent that runs as the same
 user is not stopped (see [SECURITY.md](../../SECURITY.md)).
 
@@ -30,10 +30,10 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
 - 32 random bytes from `crypto/rand`, made on first use and kept in the
   macOS keychain (`security -i` reads the command from stdin, so the key is
   never on a command line) or the Linux Secret Service (`secret-tool`).
-- No passphrase mode and no key file. When the key store fails, cuwan stops.
+- No passphrase mode and no key file. When the key store fails, Cuwan stops.
 - macOS: the item trusts no app (`-T ""`), so every read of the key asks the
   person. Linux: the Secret Service gives the key to any process of the
-  user once the keyring is unlocked; cuwan cannot stop that. What this
+  user once the keyring is unlocked; Cuwan cannot stop that. What this
   means for an AI agent is in [SECURITY.md](../../SECURITY.md).
 - Windows has no backend yet, so there is no Windows build.
 
@@ -77,7 +77,7 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   that is not stopped needs a person's yes to a question that says what
   changes (`keyQuestion`), checked again under the locks; the run keeps
   the sum it started with (`keepRunRecords` writes one for a run of
-  cuwan 1.0.0). After the yes, `askToStart` reads the price again and asks
+  Cuwan 1.0.0). After the yes, `askToStart` reads the price again and asks
   again when it moved more than one grid level. Names given on the command
   line are checked by `plainName`; NEEDS_PERSON quotes them (`shellArg`).
 - Every end a live run sees cancels the bot's orders first, where the
@@ -89,7 +89,7 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   (`internal/live/lock.go`), so it reaches a start that still places the
   grid or resumes. A resume that fails and an audit entry that cannot be
   written once orders are on the exchange halt the bot too. A halt sends
-  every cancel also when the cuwan folder cannot be written: `CancelAll`
+  every cancel also when the Cuwan folder cannot be written: `CancelAll`
   (`internal/live/engine.go`) goes on after a save that fails, and on
   Hyperliquid a cancel goes out with a nonce that could not be saved, which
   the venue refuses only when it has seen that nonce before. A later nonce
@@ -111,7 +111,7 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   Two bot names that differ only in
   case would share one lock file on a disk that ignores case, the default
   on macOS: `bot add` refuses such a name, and `run start` refuses either
-  bot of a pair an earlier cuwan stored. Only an end the process does not
+  bot of a pair an earlier Cuwan stored. Only an end the process does not
   see or does not catch (`kill -9`, SIGQUIT, a crash) leaves orders on the
   book. What each end leaves on the exchange is in
   [SECURITY.md](../../SECURITY.md#what-ends-a-live-loop).
@@ -124,16 +124,16 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
 
 ## Post-quantum
 
-cuwan stores secrets (exchange keys and the store key) and moves them only
+Cuwan stores secrets (exchange keys and the store key) and moves them only
 to the venue it trades on. Where each part stands:
 
 | Part | Today | Post-quantum status |
 |---|---|---|
 | Store encryption | AES-256-GCM, key from HKDF-SHA256 | 256-bit symmetric key: holds |
 | Store key | 32 random bytes from `crypto/rand`, in the system key store | 256-bit generated secret: holds |
-| Venue transport | HTTPS from Go's `crypto/tls`, which offers X25519MLKEM768 by default | hybrid post-quantum key exchange when the venue's server supports it; cuwan cannot force it |
+| Venue transport | HTTPS from Go's `crypto/tls`, which offers X25519MLKEM768 by default | hybrid post-quantum key exchange when the venue's server supports it; Cuwan cannot force it |
 | Venue order signing | Binance: HMAC-SHA256 with the API secret. Hyperliquid: secp256k1 ECDSA | HMAC-SHA256 holds. secp256k1 has no post-quantum option; it waits on the venue |
 | Error text and logs | every driver error is cleaned of keys, secrets and signed queries | keeps secrets out of output a person or agent copies |
 
-cuwan never asks a person to choose a key or a pairing secret. A secret
-cuwan makes is 256 bits from `crypto/rand`.
+Cuwan never asks a person to choose a key or a pairing secret. A secret
+Cuwan makes is 256 bits from `crypto/rand`.
