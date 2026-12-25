@@ -31,8 +31,13 @@ drive it:
 
 It is built like [Komando](https://github.com/sgnd/komando): one static
 binary for macOS and Linux, a sealed local store, and secrets referred to
-as `secret:NAME`. Windows: Coming soon. The whole CLI is
-about 5,300 lines of Go, small enough to read in an afternoon.
+as `secret:NAME`. Windows: Coming soon. The whole CLI is a few thousand
+lines of Go, small enough to read in an afternoon.
+
+Site: [cuwan.efolusi.com](https://cuwan.efolusi.com). Docs:
+[docs/](docs/README.md). Releases and their notes:
+[GitHub releases](https://github.com/sgnd/cuwan/releases) and
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
@@ -53,7 +58,7 @@ them; a close that fails halts the bot and tells you.
 
 ## Install
 
-From v1.0.0 on, one line installs Cuwan on macOS and Linux (amd64 and
+One line installs the newest release on macOS and Linux (amd64 and
 arm64):
 
 ```bash
