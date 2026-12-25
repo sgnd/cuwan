@@ -34,7 +34,7 @@ them; a close that fails halts the bot and tells you.
 
 ## Works today
 
-On `main`; all but the telemetry test are in v1.0.0 (see the README to install it).
+In the newest release (see the README to install it).
 
 | Area | What you can do |
 |---|---|
@@ -78,7 +78,7 @@ Later:
 
 The CLI stays complete without an account. The apps and the hosted service
 live in separate repositories that are not public. There is no desktop app:
-the web app covers desk work. The first release of the CLI is out; the apps are not built yet.
+the web app covers desk work. The CLI ships; the apps are Coming soon.
 
 | What you get | Where | Plan |
 |---|---|---|
@@ -87,7 +87,7 @@ the web app covers desk work. The first release of the CLI is out; the apps are 
 | Bots keep running while your computer is off, on the same engine as the CLI | Cloud | Paid |
 | Your bots and history on all your devices; exchange keys are not synced | Cloud | Paid |
 | Exchange keys kept in the phone's keychain, for a bot that runs in the cloud | iPhone and iPad app | Paid |
-| Sign in with your Efolusi account, the same one other Efolusi products use | Efolusi account and billing | Both |
+| Sign in with Efolusi ID, the same sign-in other Efolusi products use | Efolusi ID and billing | Both |
 
 A live start is approved by a person at the bot's computer: in a window on
 macOS, at the terminal on Linux (also over SSH). Approving a start from the
@@ -98,8 +98,8 @@ A bot that runs in the cloud needs its exchange key on the hosted service.
 How that key is kept is not designed yet; it will be written here before
 the cloud plan opens.
 
-None of the apps or the paid plan is built yet. Login and billing come from
-the shared Efolusi account and billing service and are never built into
+The apps and the paid plan are Coming soon. Sign-in and billing come from
+Efolusi ID and the shared billing service and are never built into
 Cuwan.
 
 ## How this file is kept
