@@ -9,9 +9,9 @@ its highlights; the sections below them give the details. Versions follow
 
 ### Highlights
 
-- The start question shows every setting of the bot, and cuwan checks that
+- The start question shows every setting of the bot, and Cuwan checks that
   nothing changed before it starts.
-- cuwan installs with Homebrew on macOS and Linux.
+- Cuwan installs with Homebrew on macOS and Linux.
 - `exchange add` refuses a live Hyperliquid exchange, as `run start` does.
 
 ### Added
@@ -19,7 +19,7 @@ its highlights; the sections below them give the details. Versions follow
 - Distribution: `brew install sgnd/tap/cuwan` on macOS and Linux. The
   release workflow writes the formula from the signed `checksums.txt` of
   every release that is the highest version, checks it, and pushes it to
-  sgnd/homebrew-tap. The cuwan program itself is the same on every
+  sgnd/homebrew-tap. The Cuwan program itself is the same on every
   channel.
 
 ### Changed
@@ -38,7 +38,7 @@ its highlights; the sections below them give the details. Versions follow
 - Names of bots, exchanges and secrets, and symbols, may not hold control
   characters, line breaks or bidi marks.
 - The README, SECURITY.md, CONTRIBUTING.md and the design notes match what
-  cuwan does. A test checks that the code of the CLI names no host but the
+  Cuwan does. A test checks that the code of the CLI names no host but the
   exchanges'.
 
 ### Fixed
@@ -57,7 +57,7 @@ Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.c
 
 ## v1.0.0 - 2026-12-21
 
-The first release of cuwan. v0.0.1 was never released: no tag was made,
+The first release of Cuwan. v0.0.1 was never released: no tag was made,
 and its points that still hold are part of this release (under Added and
 Security). Changed and Fixed compare with the code as it stood at v0.0.1.
 
@@ -79,7 +79,7 @@ Security). Changed and Fixed compare with the code as it stood at v0.0.1.
 - A 44-minute run on the Binance spot testnet placed a grid, filled one
   order and placed its counter order, and the halt at its end cancelled
   every order of the bot.
-- cuwan is a tool and gives no trading advice. A grid bot can lose money;
+- Cuwan is a tool and gives no trading advice. A grid bot can lose money;
   the guards limit some losses and do not prevent them.
 
 ### Added
@@ -136,15 +136,15 @@ Security). Changed and Fixed compare with the code as it stood at v0.0.1.
 ### Fixed
 
 - Binance: a request the venue refused because the computer's clock was
-  more than its 5-second window off (code -1021) failed. cuwan now reads
+  more than its 5-second window off (code -1021) failed. Cuwan now reads
   the venue's time on its first signed request, signs with it, and sends a request
   refused for its time once more after reading the time again; nothing
   else is sent twice. `cuwan doctor` shows each exchange's clock offset.
 - `cuwan orders` printed nothing when there were no open orders; it now
   says "no open orders" (with the symbol when one was given). JSON stays
   an empty list.
-- The audit log marked a person's command as an agent's when cuwan's
-  output was not a terminal, for example inside a tool that hands cuwan a
+- The audit log marked a person's command as an agent's when Cuwan's
+  output was not a terminal, for example inside a tool that hands Cuwan a
   secret. Only `CUWAN_AGENT` marks a command as an agent's now; output
   that is not a terminal still gets JSON and no question.
 - `run stop --flatten` on a spot bot that sold more than it bought refused
@@ -155,11 +155,11 @@ Security). Changed and Fixed compare with the code as it stood at v0.0.1.
 - `run stop` reaches a bot while `run start` still places its grid or
   resumes it. A resume that fails, or an audit entry that cannot be
   written once orders are on the exchange, now halts the bot as a signal
-  does. A halt sends every cancel also when the cuwan folder cannot be
+  does. A halt sends every cancel also when the Cuwan folder cannot be
   written, and its alert says when the halt could not be stored. A bot
   name that differs from another bot's only in case is refused, as the two
   would share one lock on macOS.
-- `run stop` with a cuwan folder whose saves fail (a full disk, say)
+- `run stop` with a Cuwan folder whose saves fail (a full disk, say)
   cancels every order of the bot, also when one of them is still pending,
   and names the orders it cancelled and those it did not. It says that the stop is not
   recorded and to check the exchange; `--flatten` then leaves the position
@@ -169,7 +169,7 @@ Security). Changed and Fixed compare with the code as it stood at v0.0.1.
   request of the same process gets a nonce above it.
 - Hyperliquid: the request nonce is saved in the sealed store, per signer
   address and network, before the request is sent. A restart, a second
-  cuwan process on the same cuwan folder or a clock that stepped back no
+  Cuwan process on the same Cuwan folder or a clock that stepped back no
   longer reuses a nonce; a crash between the save and the request only skips
   one. Two folders or two computers with one wallet do not share the count,
   and an older cuwan run beside this one drops the saved nonces: do not run
@@ -210,7 +210,7 @@ Security). Changed and Fixed compare with the code as it stood at v0.0.1.
 - Paper trading, backtests and profit reports: planned, in the roadmap
   (`docs/plan.md`).
 - Hyperliquid live trading, until its testnet run is recorded.
-- Windows builds, until cuwan has a Windows key store.
+- Windows builds, until Cuwan has a Windows key store.
 
 ## v0.0.1 - 2026-11-22
 

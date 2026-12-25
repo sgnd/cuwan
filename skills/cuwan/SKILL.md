@@ -1,9 +1,9 @@
 ---
 name: cuwan
-description: Local grid trading CLI for crypto exchanges (live on Binance; Hyperliquid on testnet). Use when running or configuring cuwan bots, secrets, or exchanges from an agent.
+description: Local grid trading CLI for crypto exchanges (live on Binance; Hyperliquid on testnet). Use when running or configuring Cuwan bots, secrets, or exchanges from an agent.
 ---
 
-# cuwan
+# Cuwan
 
 ## Setup
 
@@ -14,7 +14,7 @@ cuwan guide
 cuwan schema
 ```
 
-With `CUWAN_AGENT=1` cuwan emits JSON, never asks, and the audit log marks
+With `CUWAN_AGENT=1` Cuwan emits JSON, never asks, and the audit log marks
 the command as an agent's. Output that is not a terminal is JSON too, but
 is not marked.
 
@@ -37,8 +37,8 @@ cuwan run start btc-grid --dry-run        # always allowed; sends nothing
 ## Live (a person's yes)
 
 Starting, stopping and removing need a person's yes. With `CUWAN_AGENT=1`
-cuwan answers NEEDS_PERSON with the command and the question it will ask.
-Show both to the person; they run it and say yes: in cuwan's window on
+Cuwan answers NEEDS_PERSON with the command and the question it will ask.
+Show both to the person; they run it and say yes: in Cuwan's window on
 macOS, at their terminal on Linux. Never answer that window or question
 yourself, and never end a live loop with a signal or `kill`: hand
 `cuwan run stop` to the person.
@@ -58,7 +58,7 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 - `cuwan bot list`: list bots
 - `cuwan bot rm`: remove a stopped bot (needs a person's yes, in a window on macOS or at the terminal on Linux; an agent gets NEEDS_PERSON)
 - `cuwan bot show`: show one bot
-- `cuwan doctor`: check the cuwan folder, the key store and each exchange's clock
+- `cuwan doctor`: check the Cuwan folder, the key store and each exchange's clock
 - `cuwan exchange add`: add a venue account with `--live` or `--testnet` (Hyperliquid runs on testnet only)
 - `cuwan exchange list`: list venue accounts
 - `cuwan exchange test`: check that a key can trade and cannot withdraw
@@ -80,4 +80,4 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 
 - Max leverage: 20x (clamped; no disable)
 - Preventive close on the mark price, before the liquidation price (docs/design/guard.md); no switch
-- cuwan never prints a secret value (`[hidden]` / `[secret:NAME]`)
+- Cuwan never prints a secret value (`[hidden]` / `[secret:NAME]`)
