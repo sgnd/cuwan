@@ -234,4 +234,7 @@ not allow AGPL software? A [commercial license](COMMERCIAL_LICENSE.md) is
 available. Contributors sign a short
 [Contributor License Agreement](CLA.md) in each pull request.
 
+Outside code that Cuwan uses or contains, and its licences, is listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 © Sugeng Agung Suganda

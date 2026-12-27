@@ -36,6 +36,7 @@ make test     # unit tests
 - It fits local trading / grid work, or the shared foundation (store, secrets, output).
 - It works as a command for a person and for an AI agent: no prompt an agent can meet.
 - Prefer no new dependency; if needed, keep it small and permissively licensed (MIT/BSD/Apache). Pure Go (`CGO_ENABLED=0`).
+- Code adapted from an outside project, and a new dependency, gets its entry in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) in the same pull request.
 
 ## Merging outside pull requests
 
