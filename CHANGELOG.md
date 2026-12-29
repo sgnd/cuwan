@@ -5,6 +5,18 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## Unreleased
+
+### Fixed
+
+- A group typed alone (`cuwan bot`, `cuwan run`, `cuwan secret`,
+  `cuwan exchange`) or with a verb it lacks no longer crashes: it lists the
+  group's verbs and exits 2.
+- `--help` or `-h` after any command prints its usage and exits 0; the
+  command does not run. `cuwan <group> --help` lists the group's verbs.
+- A crash inside a running bot's loop now cancels the bot's open orders and
+  marks it halted before Cuwan exits non-zero.
+
 ## v1.0.1 - 2026-12-23
 
 ### Highlights

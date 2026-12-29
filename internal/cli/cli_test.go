@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ type fakeEx struct {
 	clock    time.Duration // the venue's clock minus this computer's
 	dead     bool          // the key is turned off at the venue: every cancel fails
 	ticks    []float64     // the prices the next price reads give, one each, before price
+	panicNow atomic.Bool   // when set, the next price read panics
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -59,6 +61,9 @@ func (f *fakeEx) px() float64 {
 	return f.price
 }
 func (f *fakeEx) Ticker(context.Context, string) (exchangex.Ticker, error) {
+	if f.panicNow.Load() {
+		panic("fake venue: a bug in a price read")
+	}
 	if len(f.ticks) > 0 {
 		f.price, f.ticks = f.ticks[0], f.ticks[1:]
 	}

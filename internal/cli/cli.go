@@ -58,6 +58,35 @@ func init() {
 	}
 }
 
+// usage is the usage line of every command in table; `--help` or `-h`
+// after a command prints it instead of running the command.
+var usage = map[string]string{
+	"version":       "cuwan version",
+	"doctor":        "cuwan doctor",
+	"guide":         "cuwan guide",
+	"guide install": guideInstallUsage,
+	"schema":        "cuwan schema",
+	"secret set":    "printf '%s' VALUE | cuwan secret set NAME (the value is read from stdin, never from the command line)",
+	"secret list":   "cuwan secret list",
+	"secret show":   "cuwan secret show NAME",
+	"secret rm":     "cuwan secret rm NAME",
+	"exchange add":  "cuwan exchange add NAME --venue binance|hyperliquid --secret SECRET (--live | --testnet) [--market spot|usdm|perp]",
+	"exchange list": "cuwan exchange list",
+	"exchange test": "cuwan exchange test NAME",
+	"bot add":       botUsage,
+	"bot list":      "cuwan bot list",
+	"bot show":      "cuwan bot show NAME",
+	"bot edit":      strings.Replace(botUsage, "bot add", "bot edit", 1),
+	"bot rm":        "cuwan bot rm NAME",
+	"run start":     "cuwan run start NAME [--dry-run]",
+	"run status":    "cuwan run status NAME",
+	"run stop":      "cuwan run stop NAME [--flatten]",
+	"orders":        "cuwan orders EXCHANGE [--symbol SYM]",
+	"positions":     "cuwan positions EXCHANGE [--symbol SYM]",
+	"balance":       "cuwan balance EXCHANGE [--symbol SYM]",
+	"audit":         "cuwan audit [--limit N]",
+}
+
 // Commands lists every command, sorted, as "noun verb".
 func Commands() []string {
 	out := make([]string, 0, len(table))
@@ -72,27 +101,67 @@ func Commands() []string {
 func Execute() int { return run(os.Args[1:]) }
 
 func run(args []string) int {
-	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	if len(args) == 0 || args[0] == "help" || isHelp(args[0]) {
 		printHelp()
 		return 0
 	}
 	if args[0] == "-v" || args[0] == "--version" {
 		args[0] = "version"
 	}
-	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
-		if h, ok := table[args[0]+" "+args[1]]; ok {
-			return h(args[2:])
+	key, rest := args[0], args[1:]
+	if len(args) > 1 {
+		if _, ok := table[args[0]+" "+args[1]]; ok {
+			key, rest = args[0]+" "+args[1], args[2:]
 		}
 	}
-	if h, ok := table[args[0]]; ok {
-		return h(args[1:])
-	}
-	for k := range table {
-		if strings.HasPrefix(k, args[0]+" ") {
-			return out.Fail(args[0], fmt.Errorf("unknown verb %q", strings.Join(args[1:2], "")), 2, "run `cuwan` for the command list")
+	h, ok := table[key]
+	verbs := groupVerbs(args[0])
+	if wantsHelp(rest) {
+		switch {
+		case ok:
+			out.Print(os.Stdout, key, map[string]string{"usage": usage[key]}, "usage: "+usage[key])
+			return 0
+		case len(verbs) > 0:
+			u := strings.Join(verbs, "\n")
+			out.Print(os.Stdout, args[0], map[string]string{"usage": u}, "usage:\n"+u)
+			return 0
 		}
+	}
+	if ok {
+		return h(rest)
+	}
+	if len(verbs) > 0 {
+		err := fmt.Errorf("missing verb after %q", args[0])
+		if len(args) > 1 {
+			err = fmt.Errorf("unknown verb %q", args[1])
+		}
+		return out.Fail(args[0], err, 2, verbs...)
 	}
 	return out.Fail(args[0], fmt.Errorf("unknown command %q", args[0]), 2, "run `cuwan` for the command list")
+}
+
+func isHelp(a string) bool { return a == "-h" || a == "--help" }
+
+// wantsHelp reports whether -h or --help is among args.
+func wantsHelp(args []string) bool {
+	for _, a := range args {
+		if isHelp(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// groupVerbs returns the usage line of every "noun verb" command of noun,
+// sorted; none when noun has no verbs.
+func groupVerbs(noun string) []string {
+	var verbs []string
+	for _, c := range Commands() {
+		if strings.HasPrefix(c, noun+" ") {
+			verbs = append(verbs, usage[c])
+		}
+	}
+	return verbs
 }
 
 func printHelp() {

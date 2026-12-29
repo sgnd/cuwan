@@ -23,7 +23,7 @@ type skillFile struct {
 	Backup string `json:"backup,omitempty"`
 }
 
-const guideInstallUsage = `usage: cuwan guide install [--project] [--dry-run]
+const guideInstallUsage = `cuwan guide install [--project] [--dry-run]
 
 Adds the Cuwan skill (cuwan/SKILL.md) to ~/.claude/skills (Claude Code) and
 ~/.agents/skills (Codex, Cursor, Gemini CLI and others). --project writes
@@ -32,13 +32,9 @@ An AI agent may run --project and --dry-run; the home-wide install needs a
 person.`
 
 func cmdGuideInstall(args []string) int {
-	f, err := parse(args, nil, []string{"project", "dry-run", "help"})
+	f, err := parse(args, nil, []string{"project", "dry-run"})
 	if err != nil || len(f.pos) > 0 {
-		return out.Fail("guide.install", fmt.Errorf("usage: cuwan guide install [--project] [--dry-run]"), 2)
-	}
-	if f.set["help"] {
-		fmt.Fprintln(os.Stdout, guideInstallUsage)
-		return 0
+		return out.Fail("guide.install", errors.New("usage: cuwan guide install [--project] [--dry-run]"), 2)
 	}
 	project, dry := f.set["project"], f.set["dry-run"]
 	if out.JSON() && !project && !dry {

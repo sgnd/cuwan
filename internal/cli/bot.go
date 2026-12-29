@@ -173,7 +173,7 @@ func botList(args []string) int {
 func botShow(args []string) int {
 	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan bot show NAME")
+		_, err = needOne(f, usage["bot show"])
 	}
 	if err != nil {
 		return out.Fail("bot.show", err, 2)
@@ -198,7 +198,7 @@ func botShow(args []string) int {
 func botRm(args []string) int {
 	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan bot rm NAME")
+		_, err = needOne(f, usage["bot rm"])
 	}
 	if err != nil {
 		return out.Fail("bot.rm", err, 2)

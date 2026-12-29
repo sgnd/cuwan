@@ -20,7 +20,7 @@ func secretSet(args []string) int {
 		return out.Fail("secret.set", err, 2)
 	}
 	if len(f.pos) != 1 {
-		return out.Fail("secret.set", errors.New("usage: printf '%s' VALUE | cuwan secret set NAME (the value is read from stdin, never from the command line)"), 2)
+		return out.Fail("secret.set", errors.New("usage: "+usage["secret set"]), 2)
 	}
 	name := f.pos[0]
 	if err := plainName("secret name", name); err != nil {
@@ -136,7 +136,7 @@ func secretList(args []string) int {
 func secretShow(args []string) int {
 	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan secret show NAME")
+		_, err = needOne(f, usage["secret show"])
 	}
 	if err != nil {
 		return out.Fail("secret.show", err, 2)
@@ -155,7 +155,7 @@ func secretShow(args []string) int {
 func secretRm(args []string) int {
 	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan secret rm NAME")
+		_, err = needOne(f, usage["secret rm"])
 	}
 	if err != nil {
 		return out.Fail("secret.rm", err, 2)
