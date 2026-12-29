@@ -9,6 +9,8 @@ its highlights; the sections below them give the details. Versions follow
 
 ### Fixed
 
+- Output that is not a terminal (a pipe, a file, `/dev/null`) now always
+  gets JSON. A command that needs a person answers NEEDS_PERSON there.
 - A group typed alone (`cuwan bot`, `cuwan run`, `cuwan secret`,
   `cuwan exchange`) or with a verb it lacks no longer crashes: it lists the
   group's verbs and exits 2.
