@@ -45,7 +45,7 @@ func TestGroupWithoutAKnownVerbListsItsVerbs(t *testing.T) {
 // Every command has a usage line.
 func TestEveryCommandHasAUsageLine(t *testing.T) {
 	for k := range table {
-		if !strings.HasPrefix(usage[k], "cuwan "+k) {
+		if !strings.Contains(usage[k], "cuwan "+k+" ") && !strings.HasSuffix(usage[k], "cuwan "+k) {
 			t.Errorf("%q: usage %q", k, usage[k])
 		}
 	}
