@@ -105,6 +105,7 @@ cuwan bot add btc-grid --exchange binance --symbol BTCUSDT \
 cuwan run start btc-grid --dry-run        # the grid before the exchange's rounding, nothing sent
 cuwan run start btc-grid                  # asks you, then runs in the foreground
 cuwan orders binance --symbol BTCUSDT     # the open orders, or "no open orders on BTCUSDT"
+cuwan bot add --help                      # any command with --help or -h prints its usage and runs nothing
 ```
 
 On Binance, Cuwan signs each request with the venue's time, read on its

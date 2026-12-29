@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // Envelope is the stable agent JSON shape.
@@ -34,11 +36,14 @@ func JSON() bool {
 	if Agent() {
 		return true
 	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) == 0
+	return !isTerminal(os.Stdout)
+}
+
+// isTerminal reports whether f is a terminal. A character device such as
+// /dev/null is not one: only a device that answers a terminal request is.
+func isTerminal(f *os.File) bool {
+	_, err := unix.IoctlGetTermios(int(f.Fd()), getTermios)
+	return err == nil
 }
 
 // Print writes a success envelope (JSON) or plain text lines.

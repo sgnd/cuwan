@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -61,7 +62,7 @@ func (e *env) saver(rt *store.Runtime) live.Saver {
 func runStart(args []string) int {
 	f, err := parse(args, nil, []string{"dry-run"})
 	if err == nil {
-		_, err = needOne(f, "cuwan run start NAME [--dry-run]")
+		_, err = needOne(f, usage["run start"])
 	}
 	if err != nil {
 		return out.Fail("run.start", err, 2)
@@ -288,8 +289,15 @@ func dryRun(bot *store.Bot, mid float64) int {
 // ends on a signal from sig, a stop by the guard or an exit, or too many
 // failed steps in a row. A signal (Ctrl-C, `run stop`, the system stopping
 // the process) halts the bot: its orders are cancelled first. Nothing else
-// from outside ends the loop.
-func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, sig <-chan os.Signal) int {
+// from outside ends the loop. A panic inside the loop halts the bot too,
+// then the panic and its stack go to stderr and the loop returns non-zero.
+func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, sig <-chan os.Signal) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			code = halt(e, bot, drv, rt, fmt.Sprintf("the loop stopped on a panic: %v", r))
+			fmt.Fprintf(os.Stderr, "panic: %v\n\n%s", r, debug.Stack())
+		}
+	}()
 	tick := time.NewTicker(runEvery)
 	defer tick.Stop()
 	ctx := context.Background()
@@ -367,7 +375,7 @@ func alert(bot, msg string) { fmt.Fprintf(os.Stderr, "cuwan ALERT [%s]: %s\n", b
 func runStatus(args []string) int {
 	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan run status NAME")
+		_, err = needOne(f, usage["run status"])
 	}
 	if err != nil {
 		return out.Fail("run.status", err, 2)
@@ -387,7 +395,7 @@ func runStatus(args []string) int {
 func runStop(args []string) int {
 	f, err := parse(args, nil, []string{"flatten"})
 	if err == nil {
-		_, err = needOne(f, "cuwan run stop NAME [--flatten]")
+		_, err = needOne(f, usage["run stop"])
 	}
 	if err != nil {
 		return out.Fail("run.stop", err, 2)

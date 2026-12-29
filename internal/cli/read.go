@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -16,7 +17,7 @@ import (
 func readVenue(cmd string, args []string, call func(ctx context.Context, d exchangex.Exchange, symbol string) (any, string, error)) int {
 	f, err := parse(args, []string{"symbol"}, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan "+cmd+" EXCHANGE [--symbol SYM]")
+		_, err = needOne(f, usage[cmd])
 	}
 	if err != nil {
 		return out.Fail(cmd, err, 2)
@@ -91,7 +92,7 @@ func nonNil[T any](xs []T) []T {
 func cmdAudit(args []string) int {
 	f, err := parse(args, []string{"limit"}, nil)
 	if err != nil || len(f.pos) > 0 {
-		return out.Fail("audit", fmt.Errorf("usage: cuwan audit [--limit N]"), 2)
+		return out.Fail("audit", errors.New("usage: "+usage["audit"]), 2)
 	}
 	limit := 50
 	if f.set["limit"] {

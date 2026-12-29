@@ -23,7 +23,7 @@ var markets = map[string][]string{
 func exchangeAdd(args []string) int {
 	f, err := parse(args, []string{"venue", "market", "secret"}, []string{"testnet", "live"})
 	if err == nil {
-		_, err = needOne(f, "cuwan exchange add NAME --venue binance|hyperliquid --secret SECRET (--live | --testnet) [--market spot|usdm|perp]")
+		_, err = needOne(f, usage["exchange add"])
 	}
 	if err == nil {
 		err = plainName("exchange name", f.pos[0])
@@ -137,7 +137,7 @@ func (e *env) open(x store.Exchange, secret string) (exchangex.Exchange, error) 
 func exchangeTest(args []string) int {
 	f, err := parse(args, nil, nil)
 	if err == nil {
-		_, err = needOne(f, "cuwan exchange test NAME")
+		_, err = needOne(f, usage["exchange test"])
 	}
 	if err != nil {
 		return out.Fail("exchange.test", err, 2)

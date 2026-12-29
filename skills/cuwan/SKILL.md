@@ -12,6 +12,7 @@ export CUWAN_AGENT=1
 cuwan doctor
 cuwan guide
 cuwan schema
+cuwan bot add --help   # any command: its usage line, nothing runs
 ```
 
 With `CUWAN_AGENT=1` Cuwan emits JSON, never asks, and the audit log marks
