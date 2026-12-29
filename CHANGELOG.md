@@ -5,7 +5,7 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## Unreleased
+## v1.0.2 - 2026-12-30
 
 ### Fixed
 
