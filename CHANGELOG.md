@@ -7,17 +7,27 @@ its highlights; the sections below them give the details. Versions follow
 
 ## v1.0.2 - 2026-12-30
 
+### Highlights
+
+- A crash inside a running bot cancels its open orders before Cuwan exits.
+- `--help` and `-h` give help on every command and never run it.
+- A group typed alone lists its verbs instead of crashing.
+
 ### Fixed
 
 - Output that is not a terminal (a pipe, a file, `/dev/null`) now always
   gets JSON. A command that needs a person answers NEEDS_PERSON there.
 - A group typed alone (`cuwan bot`, `cuwan run`, `cuwan secret`,
-  `cuwan exchange`) or with a verb it lacks no longer crashes: it lists the
-  group's verbs and exits 2.
+  `cuwan exchange`) no longer crashes: it lists the group's verbs and exits
+  2. A verb the group lacks now lists them too.
 - `--help` or `-h` after any command prints its usage and exits 0; the
   command does not run. `cuwan <group> --help` lists the group's verbs.
 - A crash inside a running bot's loop now cancels the bot's open orders and
   marks it halted before Cuwan exits non-zero.
+
+### Rollback
+
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.1 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.1 opens it.
 
 ## v1.0.1 - 2026-12-23
 
