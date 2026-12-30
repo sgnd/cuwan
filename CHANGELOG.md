@@ -5,7 +5,15 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## Unreleased
+## v1.1.0 - 2026-12-30
+
+### Highlights
+
+- A script or a schedule can stop a bot that holds no position, with no
+  question. A bot that holds a position still asks a person, and the
+  question says the preventive close stops.
+- Every release is now checked end to end over the built binary, against
+  size and start-time limits, and by installing it and rolling back.
 
 ### Changed
 
@@ -21,6 +29,18 @@ its highlights; the sections below them give the details. Versions follow
   yet, or a read that fails, asks too. Its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
   `run stop --flatten`, a live `run start`, `bot rm`, `secret rm` and
   `secret set` of a key in use still ask.
+
+### Added
+
+- Tests and checks, not part of the program: an end-to-end test of the
+  built binary against a stub exchange with output goldens, size and
+  start-time limits, a release check that installs the release, rolls
+  back to the one before and forward again, and a secret scan of each
+  pull request's commits.
+
+### Rollback
+
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it.
 
 ## v1.0.3 - 2026-12-30
 
