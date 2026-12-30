@@ -38,9 +38,10 @@ its highlights; the sections below them give the details. Versions follow
   yet, or a read that fails, asks too. Its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
   `run stop --flatten`, a live `run start`, `bot rm`, `secret rm` and
   `secret set` of a key in use still ask.
-- If an order fills while a plain stop runs, the stop answers NEEDS_PERSON
-  and does not mark the bot stopped. The bot's position stays unwatched
-  until a person runs `run stop --flatten` or closes it on the exchange.
+- If an order fills while a plain stop runs, the stop does not mark the bot
+  stopped. It answers NEEDS_PERSON, or the error when a cancel or a save
+  failed too. The position stays unwatched until a person runs
+  `run stop --flatten` or closes it on the exchange.
 
 ### Rollback
 

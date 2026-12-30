@@ -240,8 +240,8 @@ func TestPlainStopKeepsAFillOfTheHalt(t *testing.T) {
 	if live.NetSize(&rt) == 0 {
 		t.Error("the halt did not record the fill")
 	}
-	if rt.Status != "halted" {
-		t.Errorf("status %q", rt.Status)
+	if rt.Status != "halted" || strings.Contains(rt.Meta["halt_reason"], "filled while a stop") {
+		t.Errorf("status %q, reason %q; want the loop's own halt", rt.Status, rt.Meta["halt_reason"])
 	}
 }
 
@@ -253,7 +253,7 @@ func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
 	startedRun(t, fx)
 	fx.onCancel = func(cid string) {
 		if fx.done == "" {
-			fx.done = cid
+			fx.done, fx.held = cid, fx.orders[cid].Qty // the venue holds what it filled
 		}
 	}
 	code, e, asked := asAgent(t, "run", "stop", "g")
