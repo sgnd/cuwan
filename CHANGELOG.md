@@ -47,9 +47,9 @@ its highlights; the sections below them give the details. Versions follow
 
 - An exchange may show an order's state late. Cuwan now sends all cancels
   first and then reads each order up to 5 times until its end shows, so a
-  fill right before a cancel is counted. An order that still shows open
-  after that is not called cancelled: the stop or the exit fails and names
-  it.
+  fill right before a cancel is counted. An order that still shows open,
+  or a state Cuwan does not know, is not called cancelled: the stop or the
+  exit fails, names it and says to check your position and balance.
 - A close (`run stop --flatten`, the preventive close, take-profit,
   stop-loss and `--on-exit stop`) is not sent again while the exchange has
   not shown how the last one ended. Before, a late answer could make Cuwan

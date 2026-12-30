@@ -451,7 +451,7 @@ func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *sto
 		return joined(left, err)
 	}
 	if left != nil {
-		return fmt.Errorf("%w; the size cuwan knows of is closed, check the venue for the rest", left)
+		return fmt.Errorf("%w; the size cuwan knows of is closed", left)
 	}
 	rt.Status = "stopped"
 	return save()
@@ -556,16 +556,20 @@ func cancelOrders(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt
 // readCancelled records what the venue says of an order after its cancel.
 // done is false while the answer may be behind the book: the order still
 // shows open, or it is not found. On the last read an
-// order that shows open is an error and stays open here, so no caller takes
-// it for cancelled without a fill; an order not found is gone (venues drop
-// old cancelled orders); and a state Cuwan does not know counts as
-// cancelled, as the cancel was taken.
+// order without a known end is an error and keeps that state, open or
+// unknown, so no caller takes it for cancelled without a fill. An order not
+// found by then is gone, as venues drop old cancelled orders; only a close
+// sent less than pendingGrace ago is not, since it may have filled and a
+// second one would close the same size again.
 func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *store.Order, last bool) (done bool, err error) {
 	got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
 	switch {
 	case errors.Is(err, exchangex.ErrOrderNotFound):
 		if !last {
 			return false, nil
+		}
+		if o.Close && now().Sub(o.SentAt) < pendingGrace {
+			return false, fmt.Errorf("the venue does not find the close %s yet; try again in %s; %s", o.ClientOID, pendingGrace, checkVenue)
 		}
 		o.Status = StatusFailed // it never reached the venue, or the venue forgot it
 		return true, nil
@@ -576,16 +580,16 @@ func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o
 		return true, nil
 	case !last:
 		return false, nil
-	case got.Status == StatusOpen:
-		o.Filled = math.Max(o.Filled, got.Filled)
-		return false, fmt.Errorf("the venue still shows %s open after its cancel", o.ClientOID)
 	}
 	apply(o, got)
-	if o.Status != StatusFilled {
-		o.Status = StatusCanceled
+	if o.Status == StatusOpen {
+		return false, fmt.Errorf("the venue still shows %s open after its cancel; %s", o.ClientOID, checkVenue)
 	}
-	return true, nil
+	return false, fmt.Errorf("the venue gives %s a state cuwan does not know after its cancel; %s", o.ClientOID, checkVenue)
 }
+
+// checkVenue ends every error about an order whose end is not known.
+const checkVenue = "check your position and balance on the exchange"
 
 // covered returns the venue's own measure of the bot's size: the signed
 // futures position, or the free base asset on spot (only a long can be
@@ -691,7 +695,7 @@ func settleClose(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *
 			}
 		}
 		if read == finalReads {
-			return fmt.Errorf("the venue does not show the end of the close %s; cuwan sends no other one, check the position on the venue", o.ClientOID)
+			return fmt.Errorf("the venue does not show the end of the close %s, and cuwan sends no other one; %s", o.ClientOID, checkVenue)
 		}
 		if err := pause(ctx, finalReadGap); err != nil {
 			return fmt.Errorf("status of the close %s: %w", o.ClientOID, err)

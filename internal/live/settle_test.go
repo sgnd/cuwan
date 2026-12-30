@@ -166,7 +166,7 @@ func TestCancelFailsWhileTheVenueShowsTheOrderOpen(t *testing.T) {
 	v := lagging(b, finalReads, first.ClientOID)
 	v.filled = 0.4
 	err := CancelAll(context.Background(), gridBot, v, rt, save)
-	if err == nil || !strings.Contains(err.Error(), first.ClientOID) || !strings.Contains(err.Error(), "still shows") {
+	if err == nil || !strings.Contains(err.Error(), first.ClientOID) || !strings.Contains(err.Error(), "still shows") || !strings.Contains(err.Error(), checkVenue) {
 		t.Fatalf("error %v, want one naming %s", err, first.ClientOID)
 	}
 	if first.Status != StatusOpen || first.Filled != 0.4 {
@@ -182,24 +182,40 @@ func TestCancelFailsWhileTheVenueShowsTheOrderOpen(t *testing.T) {
 	}
 }
 
-// A state Cuwan has no word for, and an order the venue forgot, do not keep
-// a bot from stopping.
-func TestCancelEndsOnAnUnknownStateAndAForgottenOrder(t *testing.T) {
-	for _, c := range []struct {
-		missing bool
-		want    string
-	}{{false, StatusCanceled}, {true, StatusFailed}} {
-		waits := noPause(t)
-		b := newBook(100)
-		rt, save, _ := start(t, b, gridBot)
-		v := lagging(b, finalReads, rt.Orders[0].ClientOID)
-		v.word, v.missing = StatusUnknown, c.missing
-		if err := CancelAll(context.Background(), gridBot, v, rt, save); err != nil {
-			t.Fatal(err)
-		}
-		if rt.Orders[0].Status != c.want || *waits != finalReads-1 {
-			t.Errorf("missing=%v: status %s after %d waits, want %s", c.missing, rt.Orders[0].Status, *waits, c.want)
-		}
+// A state Cuwan has no word for is reported as such: the cancel fails, the
+// order keeps that state and the next cancel settles it.
+func TestCancelFailsOnAnUnknownState(t *testing.T) {
+	noPause(t)
+	b := newBook(100)
+	rt, save, _ := start(t, b, gridBot)
+	first := &rt.Orders[0]
+	v := lagging(b, finalReads, first.ClientOID)
+	v.word = StatusUnknown
+	err := CancelAll(context.Background(), gridBot, v, rt, save)
+	if err == nil || !strings.Contains(err.Error(), first.ClientOID) || !strings.Contains(err.Error(), checkVenue) {
+		t.Fatalf("error %v, want one that names %s and says what to check", err, first.ClientOID)
+	}
+	if first.Status != StatusUnknown {
+		t.Errorf("status %s, want unknown", first.Status)
+	}
+	if err := CancelAll(context.Background(), gridBot, v, rt, save); err != nil || first.Status != StatusCanceled {
+		t.Errorf("the next cancel: %v, status %s", err, first.Status)
+	}
+}
+
+// An order the venue forgot, as it does with old cancelled ones, does not
+// keep a bot from stopping.
+func TestCancelEndsOnAForgottenOrder(t *testing.T) {
+	waits := noPause(t)
+	b := newBook(100)
+	rt, save, _ := start(t, b, gridBot)
+	v := lagging(b, finalReads, rt.Orders[0].ClientOID)
+	v.missing = true
+	if err := CancelAll(context.Background(), gridBot, v, rt, save); err != nil {
+		t.Fatal(err)
+	}
+	if rt.Orders[0].Status != StatusFailed || *waits != finalReads-1 {
+		t.Errorf("status %s after %d waits", rt.Orders[0].Status, *waits)
 	}
 }
 
@@ -349,6 +365,61 @@ func TestPendingCloseIsNotForgottenOnALateRead(t *testing.T) {
 	}
 	if len(b.placed) != 1 || b.free != 2 || NetSize(rt) != 0 {
 		t.Errorf("sent %+v, free %g, net %g; want one sell of 1", b.placed, b.free, NetSize(rt))
+	}
+}
+
+// A close the venue does not find is not taken as gone while it is fresh.
+// Once it is old, a close that never arrived is sent again.
+func TestFreshCloseThatIsNotFoundIsUnsettled(t *testing.T) {
+	noPause(t)
+	clock := time.Now()
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = time.Now })
+	b, rt, save := held(t, gridBot)
+	b.placeErr = func(exchangex.PlaceReq) (bool, error) { return false, errors.New("timeout") }
+	if err := Flatten(context.Background(), gridBot, b, rt, save); err == nil {
+		t.Fatal("want the failed send as an error")
+	}
+	b.placeErr = nil
+	clock = clock.Add(pendingGrace - time.Second)
+	if err := Flatten(context.Background(), gridBot, b, rt, save); err == nil || len(b.placed) != 1 || rt.Status == "stopped" {
+		t.Fatalf("fresh: error %v, sent %+v, status %s", err, b.placed, rt.Status)
+	}
+	clock = clock.Add(time.Second)
+	if err := Flatten(context.Background(), gridBot, b, rt, save); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.placed) != 2 || b.free != 2 || rt.Status != "stopped" {
+		t.Errorf("old: sent %+v, free %g, status %s", b.placed, b.free, rt.Status)
+	}
+}
+
+// On spot a close never sells more than the bot bought, whatever the
+// account holds: after several fills, some seen only on a late read, and
+// with a close whose end shows late.
+func TestSpotCloseNeverSellsMoreThanTheBotBought(t *testing.T) {
+	for _, late := range []int{finalReads - 1, finalReads, 1000} {
+		noPause(t)
+		b, rt, save := held(t, gridBot)
+		b.fill(t, "buy", 90) // the bot learns of this one from the read after its cancel
+		b.free = 100
+		v := lagging(b, 0)
+		v.lag = func(cid string) int {
+			if v.closes[cid] {
+				return late
+			}
+			return finalReads - 1
+		}
+		for try := 0; try < 3; try++ {
+			_ = Flatten(context.Background(), gridBot, v, rt, save)
+		}
+		sold := 0.0
+		for _, p := range b.placed {
+			sold += p.Qty
+		}
+		if sold != 2 || b.free != 98 {
+			t.Errorf("%d late reads: sold %g in %d orders, free %g; the bot bought 2", late, sold, len(b.placed), b.free)
+		}
 	}
 }
 
