@@ -52,16 +52,20 @@ check() {
     for key in $keys; do
       printf '%s\n' '-----BEGIN PUBLIC KEY-----' "MCowBQYDK2VwAyEA$key" '-----END PUBLIC KEY-----' >"$d/key"
       printf '%s' "$sig" | openssl base64 -d -A >"$d/sig" 2>/dev/null || continue
-      if openssl pkeyutl -verify -pubin -inkey "$d/key" -rawin -in "$d/checksums.txt" -sigfile "$d/sig" >/dev/null 2>&1; then ok=yes; fi
+      if openssl pkeyutl -verify -pubin -inkey "$d/key" -rawin -in "$d/checksums.txt" -sigfile "$d/sig" >/dev/null 2>&1; then
+        ok=yes
+        cp "$d/key" "$d/good.key"
+        cp "$d/sig" "$d/good.sig"
+      fi
     done
   done <"$d/checksums.txt.sig"
   [ -n "$ok" ] || fail "$1: checksums.txt.sig is not a signature by a key of install.sh"
   want=$(awk '$2 == "cuwan_linux_amd64.tar.gz" { print $1 }' "$d/checksums.txt")
   have=$(sha256sum "$d/cuwan_linux_amd64.tar.gz" | cut -d' ' -f1)
   [ -n "$want" ] && [ "$want" = "$have" ] || fail "$1: the archive does not match checksums.txt"
-  # a changed checksums.txt must fail the same check
+  # a changed checksums.txt must fail with the key and signature that passed
   printf 'x' >>"$d/checksums.txt"
-  if openssl pkeyutl -verify -pubin -inkey "$d/key" -rawin -in "$d/checksums.txt" -sigfile "$d/sig" >/dev/null 2>&1; then
+  if openssl pkeyutl -verify -pubin -inkey "$d/good.key" -rawin -in "$d/checksums.txt" -sigfile "$d/good.sig" >/dev/null 2>&1; then
     fail "$1: a changed checksums.txt still passed the signature check"
   fi
   echo "$1: signature and checksum good"

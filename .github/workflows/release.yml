@@ -133,3 +133,15 @@ jobs:
           done
           echo "::error::the clone of or the push to sgnd/homebrew-tap failed three times; see CONTRIBUTING.md, \"The Homebrew formula\""
           exit 1
+
+  # kind 9: install the release just published, roll back to the one before
+  # and open the new store with the old version. Called here because a
+  # release made with github.token starts no other workflow.
+  release-check:
+    needs: release
+    permissions:
+      contents: read
+      attestations: read
+    uses: ./.github/workflows/release-check.yml
+    with:
+      tag: ${{ github.ref_name }}

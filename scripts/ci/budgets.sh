@@ -5,8 +5,9 @@
 #
 # The limits come from v1.0.3, built as the release builds (make build uses
 # the same flags as make dist):
-#   size: 8159392 bytes (cuwan_linux_amd64.tar.gz of v1.0.3), limit 9000000
-#         bytes, about 10% above
+#   size: 8159392 bytes, the raw cuwan binary extracted from
+#         cuwan_linux_amd64.tar.gz of v1.0.3 (the archive itself is 3702366
+#         bytes); limit 9000000 bytes, about 10% above
 #   start: `cuwan version`, median of 21 runs after 3 warm-up runs; limit
 #         50 ms. A static Go binary starts in a few ms; the margin covers a
 #         slow shared runner. The run prints the measured median: lower the

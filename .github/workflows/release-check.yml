@@ -1,12 +1,18 @@
-# Kind 9 release and operations: after a release is published, install it
+# Kind 9 release and operations: called by release.yml after it publishes
+# a release (a release made with github.token starts no workflow by itself),
+# and by hand. It installs the release
 # with install.sh, check its signature and checksum, roll back to the
 # release before and open the new store with the old version
 # (scripts/ci/release-check.sh). GitHub only: no exchange, never --live.
 name: Release check
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: Release to check (vX.Y.Z)
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -15,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read # gh attestation verify
 
 jobs:
   release-check:
@@ -22,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      INPUT_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      INPUT_TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Pick the release and the one before

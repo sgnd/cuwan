@@ -6,7 +6,8 @@
 # go.mod. When scripts/ci/mutation-baseline.txt exists (lines
 # "PACKAGE EFFICACY", efficacy in percent), a package whose efficacy drops
 # more than MAX_DROP points below it fails the run; without the file the
-# run only reports.
+# run only reports. A gremlins failure other than the time box, or a run
+# with no efficacy score, fails.
 set -eu
 
 GREMLINS=github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
@@ -36,13 +37,25 @@ for pkg in internal/cli internal/live; do
     echo "| $pkg | timed out | | |" >>"$summary"
     continue
   fi
-  eff=$(jq -r '.test_efficacy // empty' "$out/$name.json" 2>/dev/null || true)
-  cov=$(jq -r '.mutations_coverage // empty' "$out/$name.json" 2>/dev/null || true)
+  if [ "$rc" -ne 0 ]; then
+    echo "::error::$pkg: gremlins failed with exit code $rc"
+    echo "| $pkg | failed ($rc) | | |" >>"$summary"
+    fail=1
+    continue
+  fi
+  eff=$(jq -er '.test_efficacy | numbers' "$out/$name.json" 2>/dev/null || true)
+  cov=$(jq -r '.mutations_coverage | numbers' "$out/$name.json" 2>/dev/null || true)
+  if [ -z "$eff" ]; then
+    echo "::error::$pkg: no efficacy score in $out/$name.json"
+    echo "| $pkg | no score | | |" >>"$summary"
+    fail=1
+    continue
+  fi
   base=
   [ -f "$baseline" ] && base=$(awk -v p="$pkg" '$1 == p { print $2 }' "$baseline")
-  echo "$pkg: efficacy ${eff:-?}%, coverage ${cov:-?}%, baseline ${base:-none}"
-  echo "| $pkg | ${eff:-?}% | ${cov:-?}% | ${base:-none} |" >>"$summary"
-  if [ -n "$eff" ] && [ -n "$base" ] && awk -v e="$eff" -v b="$base" -v m="$MAX_DROP" 'BEGIN { exit !(e < b - m) }'; then
+  echo "$pkg: efficacy $eff%, coverage ${cov:-?}%, baseline ${base:-none}"
+  echo "| $pkg | $eff% | ${cov:-?}% | ${base:-none} |" >>"$summary"
+  if [ -n "$base" ] && awk -v e="$eff" -v b="$base" -v m="$MAX_DROP" 'BEGIN { exit !(e < b - m) }'; then
     echo "::error::$pkg: efficacy $eff% is more than $MAX_DROP points below the baseline $base%"
     fail=1
   fi
