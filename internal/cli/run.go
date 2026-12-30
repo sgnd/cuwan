@@ -415,7 +415,7 @@ func runStop(args []string) int {
 		// at the market, and a stop that leaves a position unwatched, need a
 		// person's yes.
 		confirmed := false
-		if flatten || holdsPosition(&l.rt) {
+		if flatten || holdsPosition(&l.rt) || filledOnVenue(e, &l) {
 			command := "cuwan run stop " + shellArg(name)
 			if flatten {
 				command += " --flatten"
@@ -452,6 +452,35 @@ func holdsPosition(rt *store.Runtime) bool {
 	return math.IsNaN(net) || math.IsInf(net, 0) || math.Abs(net) >= live.Eps
 }
 
+// filledOnVenue reports whether an order the run records as open has a
+// fill on the exchange that the record does not have yet: between two
+// steps of the loop, or after a crash. It only reads, with the order
+// status read that Reconcile uses. A read that fails counts as a fill, so
+// the stop asks.
+func filledOnVenue(e *env, l *loaded) bool {
+	var open []store.Order
+	for _, o := range l.rt.Orders {
+		if o.Status == live.StatusOpen {
+			open = append(open, o)
+		}
+	}
+	if len(open) == 0 {
+		return false
+	}
+	drv, err := e.open(l.x, l.secret)
+	if err != nil {
+		return true
+	}
+	ctx := context.Background()
+	for _, o := range open {
+		got, err := drv.OrderStatus(ctx, l.bot.Symbol, o.ExchangeID, o.ClientOID)
+		if err != nil || got.Filled > o.Filled || got.Status == live.StatusFilled {
+			return true
+		}
+	}
+	return false
+}
+
 // stop ends a bot's run with the terms the person saw in the question.
 // confirmed says a person said yes; without it a stop that finds a position
 // under the lock stops there.
@@ -477,10 +506,10 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 	if flatten && movedSinceStart(&rt, shown) {
 		return out.Fail("run.stop", flattenMoved(name), 1)
 	}
-	if !confirmed && holdsPosition(&rt) {
+	if !confirmed && (holdsPosition(&rt) || filledOnVenue(e, &l)) {
 		// The loop filled an order after the first look; its halt, if it
-		// ran, cancelled the bot's orders. Leaving the position unwatched
-		// needs a person.
+		// ran, cancelled the bot's orders, so the position now stays
+		// unwatched until a person acts.
 		return out.Fail("run.stop", fmt.Errorf("NEEDS_PERSON: bot %s now holds a position, and after a stop %s; a person runs `cuwan run stop %s`, or `cuwan run stop %s --flatten` to close it first", name, errUnwatched, shellArg(name), shellArg(name)), 1)
 	}
 	drv, err := e.open(l.x, l.secret)

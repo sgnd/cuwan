@@ -622,6 +622,51 @@ func TestPlainStopWithUnknownFillAsks(t *testing.T) {
 	}
 }
 
+// An order recorded as open may have filled on the exchange before the
+// loop saw it: the stop reads each one, finds the fill and asks.
+func TestPlainStopFindsAFillOnTheVenue(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	rt := savedRuntime(t)
+	if live.NetSize(&rt) != 0 || len(rt.Orders) == 0 || rt.Orders[0].Status != live.StatusOpen {
+		t.Fatalf("runtime %+v", rt)
+	}
+	fx.done = rt.Orders[0].ClientOID
+	fx.calls = nil
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: a person runs this: cuwan run stop g\n") {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("sent %v", fx.calls)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Fatalf("status %q", rt.Status)
+	}
+}
+
+// A status read that fails counts as a fill: the stop asks.
+func TestPlainStopAsksWhenTheVenueDoesNotAnswer(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	fx.calls, fx.badReads = nil, 1
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON") {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("sent %v", fx.calls)
+	}
+}
+
 // --flatten closes at the market, so an agent still gets NEEDS_PERSON and
 // nothing is sent.
 func TestFlattenStopAsAgentNeedsPerson(t *testing.T) {

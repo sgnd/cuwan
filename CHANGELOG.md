@@ -15,8 +15,10 @@ its highlights; the sections below them give the details. Versions follow
   a terminal, so a script or a schedule can stop such a bot. When the run
   started with other settings or another key, the answer carries the
   warning the question used to show.
-- A plain stop of a bot that holds a position, or an order whose fill is
-  not known yet, still asks, and its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
+- A plain stop of a bot that holds a position still asks. Before it
+  decides, it reads each open order of the bot on the exchange, so a fill
+  the run has not recorded yet counts; an order whose fill is not known
+  yet, or a read that fails, asks too. Its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
   `run stop --flatten`, a live `run start`, `bot rm`, `secret rm` and
   `secret set` of a key in use still ask.
 

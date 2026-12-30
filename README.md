@@ -181,9 +181,11 @@ lists every way a loop ends and what each leaves on the exchange.
 - `run stop` without `--flatten` of a bot that holds no position asks no
   one, so your own script, a schedule or an agent can stop it. It cancels
   only the bot's own orders, by the order IDs in this Cuwan folder, and
-  marks the bot stopped. When the bot holds a position, or an order whose
-  fill is not known yet, it asks, because the position stays open on the exchange and Cuwan no longer runs the preventive close; an agent gets
-  NEEDS_PERSON.
+  marks the bot stopped. Cuwan reads each open order of the bot on the
+  exchange first. When the bot holds a position, an order's fill is not
+  known yet, or that read fails, it asks, because the position stays open
+  on the exchange and Cuwan no longer runs the preventive close; an agent
+  gets NEEDS_PERSON.
 - The start question shows every setting of the bot and checks that
   nothing changed before it starts: LIVE or testnet, the exchange, the
   symbol, spot or futures with its leverage, the range and levels, the

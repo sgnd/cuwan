@@ -67,11 +67,21 @@ another Cuwan folder, on this or another machine, is not in this store, so
 it cannot be stopped from here.
 
 Cuwan decides "holds no position" from the fills the run recorded, the
-same net that the preventive close and `--flatten` use. An order whose
-fill is not known yet (pending or unknown) counts as a position. With a
-position the stop asks, and says that the position stays open on the exchange and Cuwan no longer runs the preventive close. Under the bot's lock the
-stop looks again: when the loop filled an order in between, it stops there
-with NEEDS_PERSON (the loop's halt has then cancelled the bot's orders).
+same net that the preventive close and `--flatten` use, and from a read of
+each order the run records as open on the exchange, which finds a fill
+the run has not recorded yet. An order whose fill is not known yet
+(pending or unknown), and a read that fails, count as a position. With a
+position the stop asks, and says that the position stays open on the
+exchange and Cuwan no longer runs the preventive close. Under the bot's
+lock the stop looks again: when the loop filled an order in between, it
+stops there with NEEDS_PERSON. The loop's halt has then cancelled the
+bot's orders and ended the loop, so the position stays unwatched until a
+person acts: `cuwan run stop NAME --flatten`, or a close on the exchange.
+
+A position opened outside Cuwan on the same symbol (by hand, or by
+another program on the same account) is not counted, the same as with
+`--flatten` and the preventive close: Cuwan counts only the fills of the
+bot's own orders.
 
 | An agent or a script | can | cannot |
 |---|---|---|
