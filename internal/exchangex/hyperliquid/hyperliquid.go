@@ -123,8 +123,9 @@ func (d *Driver) asset(ctx context.Context, coin string) (int, error) {
 // a saved nonce that is not above every nonce this driver sent is replaced
 // by one more, taken above them: this process never repeats a nonce. An
 // unsaved nonce can still repeat one that another process on the same
-// folder takes; the venue refuses a nonce it has seen, and the caller
-// reports that request as failed.
+// folder takes. The venue refuses a nonce it has seen and one outside its
+// time window (see nonceAhead), and the caller reports that request as
+// failed.
 //
 // That floor holds only up to the clock plus nonceAhead. A nonce past it
 // was taken with a clock that was wrong and the venue refused it, so once

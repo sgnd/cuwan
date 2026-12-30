@@ -506,6 +506,32 @@ func TestNonceFollowsTheClockAfterAFarAheadOne(t *testing.T) {
 	}
 }
 
+// The store and the driver each keep the limit of how far past the clock a
+// nonce may be. They are one rule of the venue: a store with a higher limit
+// hands out nonces the driver takes for a wrong clock, and one with a lower
+// limit goes back to nonces the driver has passed.
+func TestTheStoreKeepsTheDriversNonceLimit(t *testing.T) {
+	st, err := store.Open(t.TempDir(), make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const now = uint64(1_800_000_000_000)
+	for _, c := range []struct {
+		key         string
+		saved, want uint64
+	}{
+		{"the next nonce is at the limit", now + nonceAhead - 1, now + nonceAhead},
+		{"the next nonce is past the limit", now + nonceAhead, now},
+	} {
+		if n, err := st.NextNonce(c.key, c.saved); err != nil || n != c.saved {
+			t.Fatalf("%s: saved %d (%v), want %d", c.key, n, err, c.saved)
+		}
+		if n, err := st.NextNonce(c.key, now); err != nil || n != c.want {
+			t.Errorf("%s: the store gives %d (%v), want %d", c.key, n, err, c.want)
+		}
+	}
+}
+
 // A halt on Hyperliquid with a cuwan folder that cannot be written after
 // its first save: live.CancelAll, through this driver, still cancels every
 // order of the bot, and says the cancels were not recorded.
