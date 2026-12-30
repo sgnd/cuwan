@@ -1,0 +1,1 @@
+{"ok":true,"command":"exchange.list","data":[{"name":"tn","venue":"binance","market":"usdm","secret":"tnkey","testnet":true,"created_at":"TIME"}]}

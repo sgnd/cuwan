@@ -1,0 +1,11 @@
+grid1
+  exchange: tn
+  symbol: BTCUSDT
+  range: 90 - 110
+  levels: 5
+  order size: 0.01
+  quote amount: 0
+  leverage: 5 (cap 20)
+  on exit: pause
+  take profit: 0
+  stop loss: 0
