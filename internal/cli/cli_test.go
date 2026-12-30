@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sgnd/cuwan/internal/exchangex"
+	"github.com/sgnd/cuwan/internal/live"
 	"github.com/sgnd/cuwan/internal/out"
 	"github.com/sgnd/cuwan/internal/store"
 )
@@ -487,6 +488,217 @@ func TestRunStopCancels(t *testing.T) {
 	}
 }
 
+// asAgent runs the command as an agent and reports whether a window or the
+// terminal was asked.
+func asAgent(t *testing.T, args ...string) (code int, e out.Envelope, asked bool) {
+	t.Helper()
+	prevScripted, prevWindow, prevTTY := scripted, askInWindow, openTTY
+	scripted = func() bool { return true }
+	askInWindow = func(string, string) (bool, error) { asked = true; return true, nil }
+	openTTY = func() (io.ReadWriteCloser, error) { asked = true; return &fakeTTY{in: strings.NewReader("y\n")}, nil }
+	defer func() { scripted, askInWindow, openTTY = prevScripted, prevWindow, prevTTY }()
+	code, e = call(t, args...)
+	return code, e, asked
+}
+
+// A plain stop of a bot that holds no position only lowers risk, so an
+// agent or a script runs it without a person: it cancels the bot's orders
+// and marks it stopped, and asks no one.
+func TestPlainStopAsAgentCancels(t *testing.T) {
+	for _, system := range []string{"darwin", "linux"} {
+		fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+		setup(t, fx)
+		asPerson(t, "y")
+		if code, e := call(t, "run", "start", "g"); code != 0 {
+			t.Fatalf("start: %+v", e)
+		}
+		onOS(t, system)
+		fx.calls = nil
+		code, e, asked := asAgent(t, "run", "stop", "g")
+		if code != 0 || asked {
+			t.Fatalf("%s: plain stop as an agent: %d asked=%v %+v", system, code, asked, e)
+		}
+		if len(fx.calls) != 5 || fx.closes != 0 {
+			t.Fatalf("%s: cancels %v closes %d", system, fx.calls, fx.closes)
+		}
+		if rt := savedRuntime(t); rt.Status != "stopped" {
+			t.Fatalf("%s: status %q", system, rt.Status)
+		}
+	}
+}
+
+// startedWithPosition starts bot g as a person with its buys filled at
+// once, so the run holds a position.
+func startedWithPosition(t *testing.T) *fakeEx {
+	t.Helper()
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, fillBuys: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	if rt := savedRuntime(t); live.NetSize(&rt) == 0 {
+		t.Fatal("the run holds no position")
+	}
+	fx.calls = nil
+	return fx
+}
+
+// askedAtMac runs the command as a person at a Mac whose window answers yes or
+// no, and returns the question the window showed.
+func askedAtMac(t *testing.T, yes bool, args ...string) (code int, e out.Envelope, question string) {
+	t.Helper()
+	onOS(t, "darwin")
+	prevScripted, prevWindow := scripted, askInWindow
+	scripted = func() bool { return false }
+	askInWindow = func(q, _ string) (bool, error) { question = q; return yes, nil }
+	defer func() { scripted, askInWindow = prevScripted, prevWindow }()
+	code, e = call(t, args...)
+	return code, e, question
+}
+
+// A plain stop of a bot that holds a position asks a person and says the
+// position is left unwatched; with the yes it stops the bot.
+func TestPlainStopWithPositionAsksAndStops(t *testing.T) {
+	fx := startedWithPosition(t)
+	code, e, q := askedAtMac(t, true, "run", "stop", "g")
+	if code != 0 || !strings.Contains(q, "the position stays open on the exchange and Cuwan no longer runs the preventive close") || !strings.Contains(q, "--flatten") {
+		t.Fatalf("%d %+v question %q", code, e, q)
+	}
+	if fx.closes != 0 || countCalls(fx.calls, "cancel") == 0 {
+		t.Fatalf("calls %v closes %d", fx.calls, fx.closes)
+	}
+	if rt := savedRuntime(t); rt.Status != "stopped" {
+		t.Fatalf("status %q", rt.Status)
+	}
+}
+
+// A no to that question changes nothing.
+func TestPlainStopWithPositionNoChangesNothing(t *testing.T) {
+	fx := startedWithPosition(t)
+	code, e, q := askedAtMac(t, false, "run", "stop", "g")
+	if code == 0 || q == "" || !strings.Contains(e.Error, "not confirmed") {
+		t.Fatalf("%d %+v question %q", code, e, q)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("sent %v", fx.calls)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Fatalf("status %q", rt.Status)
+	}
+}
+
+// An agent never leaves a position unwatched by itself: it gets
+// NEEDS_PERSON and nothing changes.
+func TestPlainStopWithPositionAsAgentNeedsPerson(t *testing.T) {
+	fx := startedWithPosition(t)
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: a person runs this: cuwan run stop g\n") || !strings.Contains(e.Error, "preventive close") {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("sent %v", fx.calls)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Fatalf("status %q", rt.Status)
+	}
+}
+
+// An order whose fill is not known yet may have made a position: the stop
+// asks, as for a position.
+func TestPlainStopWithUnknownFillAsks(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+	setup(t, fx)
+	changeStore(t, func(s *store.State) {
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "abc"},
+			Orders: []store.Order{{ClientOID: "p", Side: exchangex.SideBuy, Status: live.StatusPending}}}
+	})
+	code, _, q := askedAtMac(t, false, "run", "stop", "g")
+	if code == 0 || q == "" {
+		t.Fatalf("%d question %q", code, q)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("sent %v", fx.calls)
+	}
+}
+
+// An order recorded as open may have filled on the exchange before the
+// loop saw it: the stop reads each one, finds the fill and asks.
+func TestPlainStopFindsAFillOnTheVenue(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	rt := savedRuntime(t)
+	if live.NetSize(&rt) != 0 || len(rt.Orders) == 0 || rt.Orders[0].Status != live.StatusOpen {
+		t.Fatalf("runtime %+v", rt)
+	}
+	fx.done = rt.Orders[0].ClientOID
+	fx.calls = nil
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: a person runs this: cuwan run stop g\n") {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("sent %v", fx.calls)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Fatalf("status %q", rt.Status)
+	}
+}
+
+// A status read that fails counts as a fill: the stop asks.
+func TestPlainStopAsksWhenTheVenueDoesNotAnswer(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}, book: true}
+	setup(t, fx)
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	fx.calls, fx.badReads = nil, 1
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON") {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("sent %v", fx.calls)
+	}
+}
+
+// --flatten closes at the market, so an agent still gets NEEDS_PERSON and
+// nothing is sent.
+func TestFlattenStopAsAgentNeedsPerson(t *testing.T) {
+	fx := &fakeEx{perms: exchangex.Permissions{CanTrade: true}}
+	setup(t, fx)
+	asPerson(t, "y")
+	if code, e := call(t, "run", "start", "g"); code != 0 {
+		t.Fatalf("start: %+v", e)
+	}
+	fx.calls = nil
+	code, e, asked := asAgent(t, "run", "stop", "g", "--flatten")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: a person runs this: cuwan run stop g --flatten\n") {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	if len(fx.calls) != 0 || fx.closes != 0 {
+		t.Fatalf("sent %v closes %d", fx.calls, fx.closes)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Fatalf("status %q", rt.Status)
+	}
+}
+
+// A plain stop of a bot that has not run gives the answer it always gave.
+func TestPlainStopAsAgentNotRunning(t *testing.T) {
+	fx := &fakeEx{}
+	setup(t, fx)
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code != 0 || asked || data(e)["name"] != "g" || len(fx.calls) != 0 {
+		t.Fatalf("%d asked=%v %+v %v", code, asked, e, fx.calls)
+	}
+}
+
 func TestAuditIsWritten(t *testing.T) {
 	setup(t, &fakeEx{})
 	_, _ = call(t, "bot", "add", "b", "--exchange", "fx", "--symbol", "S", "--lower", "1", "--upper", "5", "--levels", "4", "--order-size", "1", "--leverage", "3")
@@ -563,9 +775,10 @@ func TestAgentYesNeedsPerson(t *testing.T) {
 
 // guarded are the four commands that need a person's yes, on a store where
 // each would succeed: bot g is running, bot idle is stopped, and secret
-// spare is used by no exchange.
+// spare is used by no exchange. A plain `run stop` asks no one: only
+// `--flatten` closes a position.
 var guarded = [][]string{
-	{"run", "start", "g"}, {"run", "stop", "g"}, {"bot", "rm", "idle"}, {"secret", "rm", "spare"},
+	{"run", "start", "g"}, {"run", "stop", "g", "--flatten"}, {"bot", "rm", "idle"}, {"secret", "rm", "spare"},
 }
 
 // setupGuarded is setup plus the state each guarded command needs, and a

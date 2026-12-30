@@ -50,6 +50,9 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
 
 - `run start`, `run stop`, `bot rm` and `secret rm` need a person's yes,
   asked every time (`confirm` in `internal/cli/cli.go`). No flag skips it.
+  A plain `run stop` of a bot whose run holds no position (`holdsPosition`
+  in `internal/cli/run.go`) asks no one: it cancels the bot's own orders by
+  their recorded client order IDs.
 - An agent that says it is one (`CUWAN_AGENT=1`) and a script (output that
   is not a terminal) get NEEDS_PERSON with the command and the question
   before any question (`scripted`, `out.JSON`). The audit log's `agent`
