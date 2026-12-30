@@ -45,9 +45,18 @@ its highlights; the sections below them give the details. Versions follow
 
 ### Fixed
 
-- After a cancel, Cuwan reads the order's state again while the exchange
-  still shows it open, so a fill right before the cancel is counted. When
-  the order stays open, the command says so and keeps it as open.
+- An exchange may show an order's state late. Cuwan now sends all cancels
+  first and then reads each order up to 5 times until its end shows, so a
+  fill right before a cancel is counted. An order that still shows open
+  after that is not called cancelled: the stop or the exit fails and names
+  it.
+- A close (`run stop --flatten`, the preventive close, take-profit,
+  stop-loss and `--on-exit stop`) is not sent again while the exchange has
+  not shown how the last one ended. Before, a late answer could make Cuwan
+  send the same close again, on spot also from your own holding of the
+  coin. After a close on an earlier version, check your balance.
+- On futures, an order that cannot be cancelled or read no longer keeps
+  the protective close from being sent for the size Cuwan knows of.
 
 ### Rollback
 
