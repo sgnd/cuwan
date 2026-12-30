@@ -5,6 +5,10 @@
 
 **One local command line for your grid trading bots on crypto exchanges. For you and your AI agent.**
 
+> [!IMPORTANT]
+> Running a bot live? After a stop or an automatic close, check your
+> position and balance on the exchange. A fix ships in the next release.
+
 A grid bot places buy and sell orders at fixed price levels and refills
 each side as the price moves. Hosted services run these bots for you and
 hold your exchange keys. Cuwan runs them on your own machine instead, and
