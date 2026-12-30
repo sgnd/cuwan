@@ -63,6 +63,24 @@ jobs:
       - run: go build -o /dev/null ./cmd/cuwan
       - run: for p in $(go list ./...); do go test -c -o /dev/null "$p" || exit 1; done
 
+  # Kind 5 and 4: the built binary through each workflow against a stub
+  # exchange in the test (no network, no live run), and its output goldens.
+  e2e:
+    name: End to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the binary
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/sgnd/cuwan/internal/cli.Version=e2e" -o bin/cuwan ./cmd/cuwan
+      - name: Run the workflows and goldens
+        run: CUWAN_E2E_BIN="$PWD/bin/cuwan" CGO_ENABLED=0 go test -count=1 -v ./internal/e2e
+
   # Known vulnerabilities in the code and its modules (govulncheck).
   security:
     name: Security

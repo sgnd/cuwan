@@ -1,0 +1,1 @@
+BTCUSDT buy 0.01 entry 95 liq 50

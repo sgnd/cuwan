@@ -31,6 +31,16 @@ make test     # unit tests
 
 `make help` lists everything.
 
+The end-to-end tests in `internal/e2e` run the built binary through each
+workflow against a stub exchange inside the test, on Linux. CI runs them on
+every pull request. The golden files in `internal/e2e/testdata/golden` hold
+the expected output; rewrite them when a change to the output is meant:
+
+```bash
+go build -ldflags "-X github.com/sgnd/cuwan/internal/cli.Version=e2e" -o bin/cuwan ./cmd/cuwan
+CUWAN_E2E_BIN=$PWD/bin/cuwan go test ./internal/e2e -update
+```
+
 ## Before you add something
 
 - It fits local trading / grid work, or the shared foundation (store, secrets, output).
