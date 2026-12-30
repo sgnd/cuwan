@@ -431,8 +431,11 @@ func position(ctx context.Context, bot *store.Bot, ex exchangex.Exchange) (excha
 //
 // An order that cannot be cancelled or read does not keep a futures bot
 // from its protective close: the size the bot knows of is closed
-// reduce-only, and Flatten still fails, so a person looks at the rest. On
-// spot nothing limits a sell to the bot's own size, so it stops there.
+// reduce-only, and Flatten still fails, so a person looks at the rest.
+// Reduce-only limits that close to the account's position, not to the
+// bot's. On spot a sell has no limit at all, so Flatten stops there. It
+// also stops when the unsettled order is an earlier close: another one
+// could close the same size twice.
 func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
 	if err := Reconcile(ctx, bot, ex, rt, save); err != nil {
 		return err
@@ -441,7 +444,7 @@ func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *sto
 	for try := 1; left != nil && unsaved == nil && try < flattenTries; try++ {
 		left, unsaved = cancelOrders(ctx, bot, ex, rt, save)
 	}
-	if unsaved != nil || (left != nil && !bot.Futures) {
+	if unsaved != nil || (left != nil && (!bot.Futures || closeUnsettled(rt))) {
 		return joined(left, unsaved)
 	}
 	if err := closeNet(ctx, bot, ex, rt, save); err != nil {
@@ -452,6 +455,16 @@ func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *sto
 	}
 	rt.Status = "stopped"
 	return save()
+}
+
+// closeUnsettled reports whether a close was sent whose end is not known.
+func closeUnsettled(rt *store.Runtime) bool {
+	for _, o := range rt.Orders {
+		if o.Close && (o.Status == StatusOpen || o.Status == StatusPending || o.Status == StatusUnknown) {
+			return true
+		}
+	}
+	return false
 }
 
 // joined is a and b as one error, a first; either may be nil.
@@ -542,7 +555,7 @@ func cancelOrders(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt
 
 // readCancelled records what the venue says of an order after its cancel.
 // done is false while the answer may be behind the book: the order still
-// shows open, or an order the venue took is not found. On the last read an
+// shows open, or it is not found. On the last read an
 // order that shows open is an error and stays open here, so no caller takes
 // it for cancelled without a fill; an order not found is gone (venues drop
 // old cancelled orders); and a state Cuwan does not know counts as
@@ -551,10 +564,10 @@ func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o
 	got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
 	switch {
 	case errors.Is(err, exchangex.ErrOrderNotFound):
-		if o.ExchangeID != "" && !last {
+		if !last {
 			return false, nil
 		}
-		o.Status = StatusFailed // cancelled by client ID before it ever existed
+		o.Status = StatusFailed // it never reached the venue, or the venue forgot it
 		return true, nil
 	case err != nil:
 		return false, fmt.Errorf("status of %s after its cancel: %w", o.ClientOID, err)

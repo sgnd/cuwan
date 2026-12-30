@@ -55,8 +55,9 @@ its highlights; the sections below them give the details. Versions follow
   not shown how the last one ended. Before, a late answer could make Cuwan
   send the same close again, on spot also from your own holding of the
   coin. After a close on an earlier version, check your balance.
-- On futures, an order that cannot be cancelled or read no longer keeps
-  the protective close from being sent for the size Cuwan knows of.
+- On futures, an order that does not cancel, or still shows open after its
+  cancel, no longer keeps the protective close from being sent for the size
+  Cuwan knows of.
 
 ### Rollback
 

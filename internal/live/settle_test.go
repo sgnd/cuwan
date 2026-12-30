@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -298,6 +299,56 @@ func TestCloseIsNotSentAgainWhileItsEndIsUnknown(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A second flatten sends no other close while the first one still shows
+// open, also when the account holds more than the bot's own size.
+func TestNextFlattenWaitsForAnUnsettledClose(t *testing.T) {
+	noPause(t)
+	bot := futBot()
+	b, rt, save := held(t, bot)
+	b.pos[0].Size = 3 // 2 are the person's own
+	v := lagging(b, 0)
+	v.lag = func(cid string) int {
+		if v.closes[cid] {
+			return 1000
+		}
+		return 0
+	}
+	for try := 1; try <= 2; try++ {
+		if err := Flatten(context.Background(), bot, v, rt, save); err == nil || rt.Status == "stopped" {
+			t.Fatalf("flatten %d: error %v, status %s", try, err, rt.Status)
+		}
+		if len(b.placed) != 1 || b.pos[0].Size != 2 {
+			t.Fatalf("flatten %d: sent %+v, position %g; want one close and the person's own 2", try, b.placed, b.pos[0].Size)
+		}
+	}
+}
+
+// A close whose answer was lost has no exchange ID. When it filled, a late
+// "not found" does not make the bot forget it.
+func TestPendingCloseIsNotForgottenOnALateRead(t *testing.T) {
+	noPause(t)
+	b, rt, save := held(t, gridBot)
+	b.placeErr = func(exchangex.PlaceReq) (bool, error) { return true, errors.New("timeout") }
+	v := lagging(b, 0)
+	if err := Flatten(context.Background(), gridBot, v, rt, save); err == nil {
+		t.Fatal("want the lost answer as an error")
+	}
+	b.placeErr = nil
+	v.missing = true
+	v.lag = func(cid string) int {
+		if v.closes[cid] {
+			return 2 // one read of Reconcile, one after the cancel
+		}
+		return 0
+	}
+	if err := Flatten(context.Background(), gridBot, v, rt, save); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.placed) != 1 || b.free != 2 || NetSize(rt) != 0 {
+		t.Errorf("sent %+v, free %g, net %g; want one sell of 1", b.placed, b.free, NetSize(rt))
 	}
 }
 
