@@ -186,6 +186,8 @@ lists every way a loop ends and what each leaves on the exchange.
   known yet, or that read fails, it asks, because the position stays open
   on the exchange and Cuwan no longer runs the preventive close; an agent
   gets NEEDS_PERSON.
+  When an order fills during such a stop, the bot is not marked stopped,
+  and a person decides about the position.
 - The start question shows every setting of the bot and checks that
   nothing changed before it starts: LIVE or testnet, the exchange, the
   symbol, spot or futures with its leverage, the range and levels, the
