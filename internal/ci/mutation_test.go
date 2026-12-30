@@ -48,11 +48,11 @@ type mutationResult struct {
 	wrote                      bool   // MUTATION_OUT exists
 }
 
-// The stand-ins print "PRIVATE", which must reach the logs only.
+// The stand-ins print "TOOL-LOG", which must reach the logs only.
 const (
 	fakeGo = `#!/bin/sh
 echo "go $*" >>"$FAKE/calls"
-echo "PRIVATE go output"
+echo "TOOL-LOG go output"
 case $1 in
 install) mkdir -p "$GOBIN" && cp "$FAKE/gremlins" "$GOBIN/gremlins" ;;
 test)
@@ -62,7 +62,7 @@ esac
 `
 	fakeGremlins = `#!/bin/sh
 echo "gremlins $*" >>"$FAKE/calls"
-echo "PRIVATE LIVED at guard.go:4302:6"
+echo "TOOL-LOG LIVED at guard.go:4302:6"
 [ -z "${FAKE_SAYS:-}" ] || echo "$FAKE_SAYS"
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --output ] && [ -s "$FAKE/report" ]; then cp "$FAKE/report" "$2"; fi
@@ -140,7 +140,7 @@ func runMutation(t *testing.T, c mutationRun) mutationResult {
 	}
 	// the folder's name has digits of its own
 	shown := strings.ReplaceAll(r.out+r.summary, scratch, "")
-	for _, private := range []string{"PRIVATE", "430", "4321", "CONDITIONALS", "INVERT"} {
+	for _, private := range []string{"TOOL-LOG", "430", "4321", "CONDITIONALS", "INVERT"} {
 		if strings.Contains(shown, private) {
 			t.Errorf("%q reached the output or the summary:\n%s\n%s", private, r.out, r.summary)
 		}
@@ -203,7 +203,7 @@ func TestMutationCountsOnlyTheFilesNamed(t *testing.T) {
 	if !strings.Contains(r.calls, `--exclude-files ^(exits\.go)$ ./internal/live`) {
 		t.Errorf("gremlins was not told to leave out exits.go:\n%s", r.calls)
 	}
-	if !strings.Contains(r.logs, "PRIVATE LIVED") {
+	if !strings.Contains(r.logs, "TOOL-LOG LIVED") {
 		t.Errorf("the log beside the report does not hold gremlins' output:\n%s", r.logs)
 	}
 }
