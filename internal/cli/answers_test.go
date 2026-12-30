@@ -2,6 +2,8 @@ package cli
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,6 +45,34 @@ func TestEmptyStoreReadsNeedNoKey(t *testing.T) {
 	}
 	if store.Exists(home) {
 		t.Error("a read made the store")
+	}
+}
+
+// A store folder that cannot be searched is not an empty store: the reads
+// fail instead of answering an empty list, and no key is read or made.
+func TestUnsearchableStoreFolderFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can search any folder")
+	}
+	parent := t.TempDir()
+	home := filepath.Join(parent, "cuwan")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CUWAN_HOME", home)
+	t.Setenv("CUWAN_AGENT", "1")
+	reads := noKey(t)
+	if err := os.Chmod(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	for _, c := range [][]string{{"exchange", "list"}, {"bot", "list"}, {"secret", "list"}, {"audit"}} {
+		if code, e := call(t, c...); code != 1 || e.OK {
+			t.Errorf("%v: code %d, envelope %+v; want a failure", c, code, e)
+		}
+	}
+	if *reads != 0 {
+		t.Errorf("the store key was read %d times", *reads)
 	}
 }
 
