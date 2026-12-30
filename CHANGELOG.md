@@ -5,7 +5,7 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## Unreleased
+## v1.0.3 - 2026-12-30
 
 ### Highlights
 
@@ -31,6 +31,8 @@ its highlights; the sections below them give the details. Versions follow
   do, and exits 2.
 - A quoted two-word argument such as `cuwan "exchange list"` is an unknown
   command.
+- A Cuwan folder that cannot be read makes the lists fail instead of
+  answering an empty list, and no new store key is made for it.
 
 ### Changed
 
@@ -42,6 +44,10 @@ its highlights; the sections below them give the details. Versions follow
 - The README adds the exchange with `--testnet` first and `--live` as a
   later step. The skill's example bot uses `--levels 10`, as the README
   does; a test now compares them.
+
+### Rollback
+
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.2 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.2 opens it.
 
 ## v1.0.2 - 2026-12-30
 
