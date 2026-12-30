@@ -438,6 +438,12 @@ func flattenMoved(name string) error {
 // errUnwatched says what a plain stop of a bot that holds a position leaves.
 const errUnwatched = "the position stays open on the exchange and Cuwan no longer runs the preventive close"
 
+// stopHoldsPosition is the answer of a plain stop that found a position no
+// person was asked about.
+func stopHoldsPosition(name string) error {
+	return fmt.Errorf("NEEDS_PERSON: bot %s now holds a position, and after a stop %s; a person runs `cuwan run stop %s`, or `cuwan run stop %s --flatten` to close it first", name, errUnwatched, shellArg(name), shellArg(name))
+}
+
 // holdsPosition reports whether the run may hold a position, from the fills
 // the run recorded: the same net that the preventive close and --flatten
 // use. An order whose fill is not known yet (pending or unknown), or a net
@@ -510,7 +516,7 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		// The loop filled an order after the first look; its halt, if it
 		// ran, cancelled the bot's orders, so the position now stays
 		// unwatched until a person acts.
-		return out.Fail("run.stop", fmt.Errorf("NEEDS_PERSON: bot %s now holds a position, and after a stop %s; a person runs `cuwan run stop %s`, or `cuwan run stop %s --flatten` to close it first", name, errUnwatched, shellArg(name), shellArg(name)), 1)
+		return out.Fail("run.stop", stopHoldsPosition(name), 1)
 	}
 	drv, err := e.open(l.x, l.secret)
 	if err != nil {
@@ -538,6 +544,22 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		return out.Fail("run.stop", fmt.Errorf("flatten: %w (bot left as is; retry or close by hand)", err), 1)
 	case err != nil:
 		return out.Fail("run.stop", fmt.Errorf("%w (bot left as is; retry)", err), 1)
+	}
+	if !confirmed && holdsPosition(&rt) {
+		// An order filled between the look under the lock and its cancel. No
+		// person said yes to a position nobody watches: the bot is halted,
+		// not stopped, so `run stop --flatten` can still close it.
+		rt.Status = "halted"
+		if rt.Meta == nil {
+			rt.Meta = map[string]string{}
+		}
+		rt.Meta["halt_reason"] = "an order filled while a stop cancelled the bot's orders"
+		if err := save(); err != nil {
+			return stopNotSaved(ctx, &bot, drv, &rt, onBook, flatten, err)
+		}
+		_ = e.audit("run.halt", map[string]any{"bot": name, "reason": rt.Meta["halt_reason"]})
+		alert(name, "HALTED: "+rt.Meta["halt_reason"]+"; it holds a position")
+		return out.Fail("run.stop", stopHoldsPosition(name), 1)
 	}
 	rt.Status = "stopped"
 	if err := save(); err != nil {

@@ -1,0 +1,306 @@
+package cli
+
+import (
+	"errors"
+	"math"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/sgnd/cuwan/internal/exchangex"
+	"github.com/sgnd/cuwan/internal/live"
+	"github.com/sgnd/cuwan/internal/store"
+)
+
+// needsPerson starts the answer an agent gets when `run stop g` asks.
+const needsPerson = "NEEDS_PERSON: a person runs this: cuwan run stop g\n"
+
+// noExchange makes every exchange fail to open, as a stored key in the
+// wrong form does.
+func noExchange(t *testing.T) {
+	t.Helper()
+	prev := openDriver
+	openDriver = func(exchangex.Config) (exchangex.Exchange, error) {
+		return nil, errors.New("fake: the exchange cannot be opened")
+	}
+	t.Cleanup(func() { openDriver = prev })
+}
+
+// lastOrder is the client order ID of the last order of bot g's run.
+func lastOrder(t *testing.T) string {
+	t.Helper()
+	rt := savedRuntime(t)
+	if len(rt.Orders) != 5 {
+		t.Fatalf("%d orders, want the 5 grid orders", len(rt.Orders))
+	}
+	return rt.Orders[4].ClientOID
+}
+
+// A run holds a position when its recorded fills do not cancel out, long or
+// short, and when that cannot be known.
+func TestHoldsPosition(t *testing.T) {
+	order := func(side, status string, filled float64) store.Order {
+		return store.Order{Side: side, Status: status, Filled: filled}
+	}
+	buy, sell := exchangex.SideBuy, exchangex.SideSell
+	for name, c := range map[string]struct {
+		orders []store.Order
+		want   bool
+	}{
+		"no orders":         {nil, false},
+		"open, no fill":     {[]store.Order{order(buy, live.StatusOpen, 0)}, false},
+		"long":              {[]store.Order{order(buy, live.StatusFilled, 0.01)}, true},
+		"short":             {[]store.Order{order(sell, live.StatusFilled, 0.01)}, true},
+		"bought and sold":   {[]store.Order{order(buy, live.StatusFilled, 0.01), order(sell, live.StatusFilled, 0.01)}, false},
+		"the smallest size": {[]store.Order{order(buy, live.StatusFilled, live.Eps)}, true},
+		"under that size":   {[]store.Order{order(buy, live.StatusFilled, live.Eps/2)}, false},
+		"pending":           {[]store.Order{order(buy, live.StatusPending, 0)}, true},
+		"unknown":           {[]store.Order{order(buy, live.StatusUnknown, 0)}, true},
+		"not a number":      {[]store.Order{order(buy, live.StatusFilled, math.NaN())}, true},
+		"infinite long":     {[]store.Order{order(buy, live.StatusFilled, math.Inf(1))}, true},
+		"infinite short":    {[]store.Order{order(sell, live.StatusFilled, math.Inf(1))}, true},
+	} {
+		if got := holdsPosition(&store.Runtime{Orders: c.orders}); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// Any fill on the exchange that the run has not recorded makes a plain stop
+// ask: a part of an order that is still open, and an order the venue calls
+// filled without saying how much. It is found on the last order too, and on
+// the only one still open.
+func TestPlainStopAsksOnEveryKindOfNewFill(t *testing.T) {
+	for name, fill := range map[string]func(t *testing.T, fx *fakeEx, cid string){
+		"a part":          func(_ *testing.T, fx *fakeEx, cid string) { fx.part = map[string]float64{cid: 0.004} },
+		"filled, no size": func(_ *testing.T, fx *fakeEx, cid string) { fx.done, fx.noSize = cid, true },
+		"the only open order": func(t *testing.T, fx *fakeEx, cid string) {
+			fx.done = cid
+			changeStore(t, func(s *store.State) {
+				rt := s.Runtimes["g"]
+				for i := range rt.Orders[:4] {
+					rt.Orders[i].Status = live.StatusCanceled
+				}
+				s.Runtimes["g"] = rt
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true}
+			startedRun(t, fx)
+			fill(t, fx, lastOrder(t))
+			code, e, asked := asAgent(t, "run", "stop", "g")
+			if code == 0 || asked || !strings.HasPrefix(e.Error, needsPerson) {
+				t.Errorf("%d asked=%v %+v", code, asked, e)
+			}
+			noOrderSent(t, fx, name)
+			if rt := savedRuntime(t); rt.Status != "running" {
+				t.Errorf("status %q", rt.Status)
+			}
+		})
+	}
+}
+
+// Fills the run has recorded already are not new. A run that sold what it
+// bought holds no position, so a plain stop asks no one, also while one of
+// its orders is filled in part. It asks the venue about the open order only,
+// by its symbol and both its IDs.
+func TestPlainStopWithRecordedFillsThatCancelOut(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true, done: "b", part: map[string]float64{"s": 0.01}}
+	setup(t, fx)
+	changeStore(t, func(s *store.State) {
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "running", Meta: map[string]string{"run_id": "abc"}, Orders: []store.Order{
+			{ClientOID: "b", ExchangeID: "6", Side: exchangex.SideBuy, Qty: 0.01, Filled: 0.01, Status: live.StatusFilled},
+			{ClientOID: "s", ExchangeID: "7", Side: exchangex.SideSell, Qty: 0.02, Filled: 0.01, Status: live.StatusOpen},
+		}}
+	})
+	var reads []string
+	fx.onStatus = func(symbol, id, cid string) { reads = append(reads, symbol+" "+id+" "+cid) }
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code != 0 || asked || data(e)["net"] != 0.0 {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	if len(reads) == 0 {
+		t.Fatal("the venue was not asked about the open order")
+	}
+	for _, r := range reads {
+		if r != "BTCUSDT 7 s" {
+			t.Errorf("asked the venue about %q", r)
+		}
+	}
+	if n := countCalls(fx.calls, "cancel"); n != 1 || fx.closes != 0 {
+		t.Errorf("cancels %d closes %d", n, fx.closes)
+	}
+	if rt := savedRuntime(t); rt.Status != "stopped" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// When the exchange cannot be opened, nobody knows whether an open order
+// filled: a plain stop asks, and nothing changes.
+func TestPlainStopAsksWhenTheExchangeCannotBeOpened(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	noExchange(t)
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, needsPerson) {
+		t.Errorf("%d asked=%v %+v", code, asked, e)
+	}
+	noOrderSent(t, fx, "stop")
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// A bot with no order on the exchange has nothing to read there: a plain
+// stop answers also when the exchange cannot be opened.
+func TestPlainStopWithoutOrdersOpensNoExchange(t *testing.T) {
+	setup(t, &fakeEx{})
+	noExchange(t)
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code != 0 || asked || data(e)["name"] != "g" {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+}
+
+// An order can fill after the first look and before the stop holds the
+// bot's lock. The stop looks again under the lock, stops there and hands
+// the person both commands, each naming the bot as the shell reads it. The
+// next stop asks.
+func TestPlainStopLooksAgainUnderTheLock(t *testing.T) {
+	for name, word := range map[string]string{"g": "g", "g x$(y)": "'g x$(y)'"} {
+		t.Run(name, func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true}
+			setup(t, fx)
+			changeStore(t, func(s *store.State) { b := s.Bots["g"]; b.Name = name; s.Bots[name] = b })
+			asPerson(t, "y")
+			if code, e := call(t, "run", "start", name); code != 0 {
+				t.Fatalf("start: %+v", e)
+			}
+			fx.calls = nil
+			reads := 0
+			fx.onStatus = func(_, _, cid string) {
+				reads++
+				if reads == len(fx.orders)+1 { // the first look read each order once
+					fx.done = cid
+				}
+			}
+			code, e, asked := asAgent(t, "run", "stop", name)
+			if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: bot "+name+" now holds a position") {
+				t.Fatalf("%d asked=%v %+v", code, asked, e)
+			}
+			for _, command := range []string{"`cuwan run stop " + word + "`", "`cuwan run stop " + word + " --flatten`"} {
+				if !strings.Contains(e.Error, command) {
+					t.Errorf("the answer does not hold %s: %s", command, e.Error)
+				}
+			}
+			noOrderSent(t, fx, "stop")
+			if _, e := call(t, "run", "status", name); data(e)["status"] != "running" {
+				t.Errorf("%+v", e)
+			}
+			code, e, asked = asAgent(t, "run", "stop", name)
+			if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: a person runs this: cuwan run stop "+word+"\n") {
+				t.Errorf("the next stop: %d asked=%v %+v", code, asked, e)
+			}
+		})
+	}
+}
+
+// An order can also fill while the loop halts for the stop. The halt records
+// that fill, so a stop without a person's yes ends there: the bot stays
+// halted and a person decides about the position.
+func TestPlainStopKeepsAFillOfTheHalt(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	fx.onCancel = func(cid string) {
+		if fx.done == "" { // the first order fills right before its cancel
+			fx.done = cid
+		}
+	}
+	_, sig, done := liveLoop(t, fx)
+	prev, prevWait := signalLoop, stopWait
+	stopWait = 3 * time.Second
+	signalLoop = func(int) error {
+		sig <- syscall.SIGTERM
+		ended(t, done) // the loop has let go before `run stop` looks again
+		return nil
+	}
+	t.Cleanup(func() { signalLoop, stopWait = prev, prevWait })
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := stop(e, "g", false, false, shownTerms(t, e)); code == 0 {
+		t.Error("the stop went ahead without a person's yes")
+	}
+	if n := countCalls(fx.calls, "cancel"); n != 5 || fx.closes != 0 {
+		t.Errorf("cancels %d, want the 5 of the halt; closes %d", n, fx.closes)
+	}
+	rt := savedRuntime(t)
+	if live.NetSize(&rt) == 0 {
+		t.Error("the halt did not record the fill")
+	}
+	if rt.Status != "halted" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// With no loop running, as after a crash, the stop itself cancels the
+// orders, and one can fill right before its cancel. The stop then ends with
+// the bot halted, not stopped, so a person can still close the position.
+func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	fx.onCancel = func(cid string) {
+		if fx.done == "" {
+			fx.done = cid
+		}
+	}
+	code, e, asked := asAgent(t, "run", "stop", "g")
+	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: bot g now holds a position") {
+		t.Fatalf("%d asked=%v %+v", code, asked, e)
+	}
+	rt := savedRuntime(t)
+	if rt.Status != "halted" || rt.Meta["halt_reason"] == "" || live.NetSize(&rt) == 0 {
+		t.Errorf("status %q, reason %q, net %v", rt.Status, rt.Meta["halt_reason"], live.NetSize(&rt))
+	}
+	asPerson(t, "y")
+	if code, e := call(t, "run", "stop", "g", "--flatten"); code != 0 {
+		t.Fatalf("the close after it: %d %+v", code, e)
+	}
+	if rt := savedRuntime(t); fx.closes == 0 || rt.Status != "stopped" {
+		t.Errorf("closes %d, status %q", fx.closes, rt.Status)
+	}
+}
+
+// A plain stop that asks no one says in its answer that the run started with
+// another key, and says nothing of it for a run that did not change.
+func TestPlainStopAnswerWarnsOfAnotherKey(t *testing.T) {
+	for name, change := range map[string]func(s *store.State){
+		"another key": changes["key replaced"], "the same key": func(*store.State) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade}
+			startedRun(t, fx)
+			changeStore(t, change)
+			code, e, asked := asAgent(t, "run", "stop", "g")
+			if code != 0 || asked {
+				t.Fatalf("%d asked=%v %+v", code, asked, e)
+			}
+			warning, warned := data(e)["warning"].(string)
+			if warned != (name == "another key") || warned && !strings.Contains(warning, "started with other settings or another key") {
+				t.Errorf("warned=%v %q", warned, warning)
+			}
+		})
+	}
+}
+
+// The question of --flatten says it closes the position, never that the
+// position stays open.
+func TestFlattenQuestionClosesThePosition(t *testing.T) {
+	startedWithPosition(t)
+	code, _, q := askedAtMac(t, false, "run", "stop", "g", "--flatten")
+	if code == 0 || !strings.Contains(q, "close its position at the market price") || strings.Contains(q, "stays open") {
+		t.Errorf("%d question %q", code, q)
+	}
+}
