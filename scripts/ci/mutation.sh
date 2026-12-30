@@ -8,7 +8,17 @@
 # more than MAX_DROP points below it fails the run; without the file the
 # run only reports. A gremlins failure other than the time box, or a run
 # with no efficacy score, fails.
+#
+# Output: counts per status only. The tool's own log, which names the
+# place of each mutant, stays in $out and is never printed or uploaded.
+# Inside GitHub Actions the script refuses unless CUWAN_MUTATION_PRIVATE_CI=1
+# says the repository is private.
 set -eu
+
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${CUWAN_MUTATION_PRIVATE_CI:-}" != 1 ]; then
+  echo "mutation.sh: not run in GitHub Actions unless CUWAN_MUTATION_PRIVATE_CI=1 (a private repository)" >&2
+  exit 2
+fi
 
 GREMLINS=github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
 BOX_MINUTES=${BOX_MINUTES:-50}
@@ -31,7 +41,9 @@ for pkg in internal/cli internal/live; do
   rc=0
   CUWAN_KEYCHAIN=off timeout "$((BOX_MINUTES / 2))m" \
     "$gremlins" unleash --output "$out/$name.json" "./$pkg" >"$out/$name.log" 2>&1 || rc=$?
-  tail -20 "$out/$name.log"
+  for st in KILLED LIVED "NOT COVERED" "TIMED OUT" "NOT VIABLE"; do
+    printf '%s %s: %s\n' "$pkg" "$st" "$(grep -c "^ *$st " "$out/$name.log" || true)"
+  done
   if [ "$rc" -eq 124 ]; then
     echo "::warning::$pkg: the mutation run passed its time box of $((BOX_MINUTES / 2)) minutes; no score"
     echo "| $pkg | timed out | | |" >>"$summary"
