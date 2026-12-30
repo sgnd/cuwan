@@ -37,7 +37,7 @@ every pull request. The golden files in `internal/e2e/testdata/golden` hold
 the expected output; rewrite them when a change to the output is meant:
 
 ```bash
-go build -ldflags "-X github.com/sgnd/cuwan/internal/cli.Version=e2e" -o bin/cuwan ./cmd/cuwan
+CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/sgnd/cuwan/internal/cli.Version=e2e" -o bin/cuwan ./cmd/cuwan
 CUWAN_E2E_BIN=$PWD/bin/cuwan go test ./internal/e2e -update
 ```
 

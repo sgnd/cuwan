@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
@@ -61,6 +62,9 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	bin := os.Getenv("CUWAN_E2E_BIN")
+	if bin == "" && os.Getenv("CUWAN_E2E") == "1" {
+		t.Fatal("CUWAN_E2E=1 (the CI end-to-end job) but CUWAN_E2E_BIN is not set")
+	}
 	if bin == "" {
 		t.Skip("CUWAN_E2E_BIN is not set; CI builds the binary and sets it")
 	}
@@ -71,7 +75,8 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, bin: bin, home: filepath.Join(dir, "home"), keyFile: filepath.Join(dir, "store-key")}
 	w.cuwan = filepath.Join(w.home, ".cuwan-e2e")
 	tools := filepath.Join(dir, "bin")
-	for _, d := range []string{w.home, tools} {
+	noCerts := filepath.Join(dir, "no-certs") // empty: only the test CA is trusted
+	for _, d := range []string{w.home, tools, noCerts} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -92,6 +97,7 @@ func newWorld(t *testing.T) *world {
 		"CUWAN_HOME=" + w.cuwan,
 		"CUWAN_E2E_KEYFILE=" + w.keyFile,
 		"SSL_CERT_FILE=" + caFile,
+		"SSL_CERT_DIR=" + noCerts, // a connection that skips the proxy fails TLS, never reaches a real host
 		"HTTPS_PROXY=" + w.stub.proxyURL,
 		"HTTP_PROXY=" + w.stub.proxyURL,
 		"NO_PROXY=",
@@ -159,7 +165,9 @@ func (w *world) runTTY(input string, args ...string) result {
 	w.t.Helper()
 	master, slave := openPTY(w.t)
 	defer func() { _ = master.Close() }()
-	cmd := exec.Command(w.bin, args...) // #nosec G204 -- the binary under test
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, w.bin, args...) // #nosec G204 -- the binary under test; killed after a minute
 	cmd.Env = append([]string{}, w.env...)
 	cmd.Dir = w.home
 	var se bytes.Buffer
@@ -181,6 +189,9 @@ func (w *world) runTTY(input string, args ...string) result {
 		}
 	}
 	err := cmd.Wait()
+	if ctx.Err() != nil {
+		w.t.Fatalf("cuwan %v did not end within a minute; killed", args)
+	}
 	select {
 	case <-read:
 	case <-time.After(10 * time.Second):

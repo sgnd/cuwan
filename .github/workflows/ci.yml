@@ -79,7 +79,7 @@ jobs:
       - name: Build the binary
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/sgnd/cuwan/internal/cli.Version=e2e" -o bin/cuwan ./cmd/cuwan
       - name: Run the workflows and goldens
-        run: CUWAN_E2E_BIN="$PWD/bin/cuwan" CGO_ENABLED=0 go test -count=1 -v ./internal/e2e
+        run: CUWAN_E2E=1 CUWAN_E2E_BIN="$PWD/bin/cuwan" CGO_ENABLED=0 go test -count=1 -v ./internal/e2e
 
   # Known vulnerabilities in the code and its modules (govulncheck).
   security:
