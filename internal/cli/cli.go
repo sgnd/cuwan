@@ -213,7 +213,7 @@ func summaries() map[string]string {
 		if !ok {
 			continue
 		}
-		for _, stop := range []string{"; ", " ("} {
+		for _, stop := range []string{"; ", " (", ", also "} {
 			text, _, _ = strings.Cut(text, stop)
 		}
 		m[name] = text
@@ -244,7 +244,11 @@ func newEnv() (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := masterKey(!store.Exists(dir))
+	missing, err := store.Missing(dir)
+	if err != nil {
+		return nil, err
+	}
+	key, err := masterKey(missing)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +280,11 @@ func withState(cmd string, fn func(s *store.State) int) int {
 	if err != nil {
 		return out.Fail(cmd, err, 1)
 	}
-	if !store.Exists(dir) {
+	missing, err := store.Missing(dir)
+	if err != nil {
+		return out.Fail(cmd, err, 1)
+	}
+	if missing {
 		return fn(&store.State{})
 	}
 	return withEnv(cmd, func(e *env) int {
