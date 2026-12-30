@@ -429,7 +429,8 @@ func position(ctx context.Context, bot *store.Bot, ex exchangex.Exchange) (excha
 // position or balance does not cover the bot's own size, and checks that
 // the close filled.
 //
-// An order that cannot be cancelled or read does not keep a futures bot
+// An order that does not cancel, or whose end does not show after its
+// cancel, does not keep a futures bot
 // from its protective close: the size the bot knows of is closed
 // reduce-only, and Flatten still fails, so a person looks at the rest.
 // Reduce-only limits that close to the account's position, not to the
@@ -548,7 +549,7 @@ func cancelOrders(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt
 		}
 	}
 	if first != nil {
-		notCancelled = fmt.Errorf("%d orders not cancelled (%s): %w", len(left), strings.Join(left, ", "), first)
+		notCancelled = fmt.Errorf("%d orders not cancelled (%s): %w; %s", len(left), strings.Join(left, ", "), first, checkVenue)
 	}
 	return notCancelled, unsaved
 }
@@ -558,9 +559,9 @@ func cancelOrders(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt
 // shows open, or it is not found. On the last read an
 // order without a known end is an error and keeps that state, open or
 // unknown, so no caller takes it for cancelled without a fill. An order not
-// found by then is gone, as venues drop old cancelled orders; only a close
-// sent less than pendingGrace ago is not, since it may have filled and a
-// second one would close the same size again.
+// found by then is gone, as venues drop old cancelled orders; one sent less
+// than pendingGrace ago is not, since it may have filled: a lost fill makes
+// the bot's own size wrong, and the close that follows from it.
 func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *store.Order, last bool) (done bool, err error) {
 	got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
 	switch {
@@ -568,8 +569,8 @@ func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o
 		if !last {
 			return false, nil
 		}
-		if o.Close && now().Sub(o.SentAt) < pendingGrace {
-			return false, fmt.Errorf("the venue does not find the close %s yet; try again in %s; %s", o.ClientOID, pendingGrace, checkVenue)
+		if now().Sub(o.SentAt) < pendingGrace {
+			return false, fmt.Errorf("the venue does not find %s, sent less than %s ago; try again after that", o.ClientOID, pendingGrace)
 		}
 		o.Status = StatusFailed // it never reached the venue, or the venue forgot it
 		return true, nil
@@ -583,9 +584,9 @@ func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o
 	}
 	apply(o, got)
 	if o.Status == StatusOpen {
-		return false, fmt.Errorf("the venue still shows %s open after its cancel; %s", o.ClientOID, checkVenue)
+		return false, fmt.Errorf("the venue still shows %s open after its cancel", o.ClientOID)
 	}
-	return false, fmt.Errorf("the venue gives %s a state cuwan does not know after its cancel; %s", o.ClientOID, checkVenue)
+	return false, fmt.Errorf("the venue gives %s a state cuwan does not know after its cancel", o.ClientOID)
 }
 
 // checkVenue ends every error about an order whose end is not known.
@@ -654,7 +655,7 @@ func closeNet(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *st
 		}
 		i, err := place(ctx, ex, rt, save, req, true, true, "")
 		if err != nil {
-			return err
+			return fmt.Errorf("the close was not confirmed: %w; %s", err, checkVenue)
 		}
 		if err := settleClose(ctx, bot, ex, &rt.Orders[i]); err != nil {
 			return joined(err, save()) // never a second close while this one is unsettled
@@ -686,7 +687,7 @@ func settleClose(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *
 	for read := 1; ; read++ {
 		got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
 		if err != nil && !errors.Is(err, exchangex.ErrOrderNotFound) {
-			return fmt.Errorf("status of the close %s: %w", o.ClientOID, err)
+			return fmt.Errorf("status of the close %s: %w; %s", o.ClientOID, err, checkVenue)
 		}
 		if err == nil {
 			apply(o, got)
@@ -698,7 +699,7 @@ func settleClose(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *
 			return fmt.Errorf("the venue does not show the end of the close %s, and cuwan sends no other one; %s", o.ClientOID, checkVenue)
 		}
 		if err := pause(ctx, finalReadGap); err != nil {
-			return fmt.Errorf("status of the close %s: %w", o.ClientOID, err)
+			return fmt.Errorf("status of the close %s: %w; %s", o.ClientOID, err, checkVenue)
 		}
 	}
 }

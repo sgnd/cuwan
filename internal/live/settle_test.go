@@ -203,12 +203,12 @@ func TestCancelFailsOnAnUnknownState(t *testing.T) {
 	}
 }
 
-// An order the venue forgot, as it does with old cancelled ones, does not
-// keep a bot from stopping.
+// An old order the venue forgot does not keep a bot from stopping.
 func TestCancelEndsOnAForgottenOrder(t *testing.T) {
 	waits := noPause(t)
 	b := newBook(100)
 	rt, save, _ := start(t, b, gridBot)
+	rt.Orders[0].SentAt = time.Now().Add(-time.Hour)
 	v := lagging(b, finalReads, rt.Orders[0].ClientOID)
 	v.missing = true
 	if err := CancelAll(context.Background(), gridBot, v, rt, save); err != nil {
@@ -365,6 +365,38 @@ func TestPendingCloseIsNotForgottenOnALateRead(t *testing.T) {
 	}
 	if len(b.placed) != 1 || b.free != 2 || NetSize(rt) != 0 {
 		t.Errorf("sent %+v, free %g, net %g; want one sell of 1", b.placed, b.free, NetSize(rt))
+	}
+}
+
+// A grid order sent a moment ago and not found is not taken as gone: it may
+// have filled. On spot nothing is sold from a size that may be wrong, and
+// once the venue shows the fill the bot sells only what it still holds.
+func TestFreshOrderThatIsNotFoundIsUnsettled(t *testing.T) {
+	noPause(t)
+	b, rt, save := held(t, gridBot) // bought 1, its counter sell at 100 is on the book
+	counter := ""
+	for _, o := range rt.Orders {
+		if o.Parent != "" {
+			counter = o.ClientOID
+		}
+	}
+	sell := b.orders[counter]
+	sell.Status, sell.Filled = StatusFilled, sell.Qty
+	b.free = 2 // that sell took the bot's 1; these are the person's own
+	v := lagging(b, flattenTries*finalReads, counter)
+	v.missing = true
+	err := Flatten(context.Background(), gridBot, v, rt, save)
+	if err == nil || !strings.Contains(err.Error(), counter) || !strings.Contains(err.Error(), checkVenue) {
+		t.Fatalf("error %v, want one that names %s and says what to check", err, counter)
+	}
+	if len(b.placed) != 0 || rt.Status == "stopped" {
+		t.Fatalf("sent %+v, status %s", b.placed, rt.Status)
+	}
+	if err := Flatten(context.Background(), gridBot, v, rt, save); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.placed) != 0 || b.free != 2 || NetSize(rt) != 0 || rt.Status != "stopped" {
+		t.Errorf("sent %+v, free %g, net %g, status %s; want nothing sold", b.placed, b.free, NetSize(rt), rt.Status)
 	}
 }
 
