@@ -78,7 +78,7 @@ stops there with NEEDS_PERSON. The loop's halt has then cancelled the
 bot's orders and ended the loop, so the position stays unwatched until a
 person acts: `cuwan run stop NAME --flatten`, or a close on the exchange.
 After its own cancels the stop looks once more. When an order filled right
-before its cancel, the bot is halted, not stopped, and the answer is the
+before its cancel, the bot is not marked stopped, and the answer is the
 same.
 
 A position opened outside Cuwan on the same symbol (by hand, or by
@@ -159,7 +159,7 @@ window and in NEEDS_PERSON.
 | What ends it | Who can cause it | What is left on the exchange |
 |---|---|---|
 | The preventive close, a range exit that stops (`--on-exit stop`, `--take-profit`, `--stop-loss`), or a spot `trail` that would move the range more than one range width down | the bot | nothing of the bot's: its orders are cancelled and its position closed |
-| Six failed steps in a row (the exchange or the Cuwan folder fails), or a close that fails | the bot | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted (when the Cuwan folder cannot be written, see below) |
+| Six failed steps in a row (the exchange or the Cuwan folder fails), or a close that fails | the bot | its orders are cancelled where the exchange answers within 30 seconds; its position stays open, or after a close that failed may be closed in full or in part, so check it on the exchange; the bot is halted (when the Cuwan folder cannot be written, see below) |
 | The grid cannot be placed, a resume fails, or an audit entry cannot be written once the grid is placed or the run resumed | the exchange, or the Cuwan folder | the same: its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted (when the Cuwan folder cannot be written, see below) |
 | SIGINT (Ctrl-C), SIGHUP (a closed terminal) or SIGTERM (the system stopping the process), from the moment `run start` holds the bot's lock, also while it places the grid or resumes | a person, and any program that runs as you | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted |
 | `cuwan run stop` | for a bot that holds no position, anyone who runs Cuwan as you, with no question; otherwise, and with `--flatten`, a person who says yes | it sends SIGTERM to the loop, as above, also while `run start` places the grid or resumes, then cancels what is left and marks the bot stopped; with `--flatten` it also closes the bot's own position (when Cuwan cannot save to its folder, see below) |

@@ -53,7 +53,7 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   A plain `run stop` of a bot whose run holds no position (`holdsPosition`
   in `internal/cli/run.go`) asks no one: it cancels the bot's own orders by
   their recorded client order IDs. It looks at the position again after
-  those cancels and leaves the bot halted, not stopped, when one filled.
+  those cancels and does not mark the bot stopped when one filled.
 - An agent that says it is one (`CUWAN_AGENT=1`) and a script (output that
   is not a terminal) get NEEDS_PERSON with the command and the question
   before any question (`scripted`, `out.JSON`). The audit log's `agent`
