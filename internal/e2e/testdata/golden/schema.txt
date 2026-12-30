@@ -1,0 +1,24 @@
+audit
+balance
+bot add
+bot edit
+bot list
+bot rm
+bot show
+doctor
+exchange add
+exchange list
+exchange test
+guide
+guide install
+orders
+positions
+run start
+run status
+run stop
+schema
+secret list
+secret rm
+secret set
+secret show
+version

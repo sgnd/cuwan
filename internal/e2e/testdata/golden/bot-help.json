@@ -1,0 +1,1 @@
+{"ok":true,"command":"bot add","data":{"usage":"cuwan bot add NAME --exchange EX --symbol SYM --lower N --upper N --levels N (--order-size N | --quote-amount N) [--leverage N] [--on-exit stop|pause|trail] [--take-profit PRICE] [--stop-loss PRICE]"}}
