@@ -50,6 +50,11 @@ type fakeEx struct {
 	dead     bool          // the key is turned off at the venue: every cancel fails
 	ticks    []float64     // the prices the next price reads give, one each, before price
 	panicNow atomic.Bool   // when set, the next price read panics
+
+	part     map[string]float64           // what an order that is not done has filled, by client order ID
+	noSize   bool                         // the venue says an order filled and leaves out how much
+	onStatus func(symbol, id, cid string) // called before the venue answers an order status read
+	onCancel func(cid string)             // called before the venue takes a cancel
 }
 
 func (f *fakeEx) note(c string)  { f.calls = append(f.calls, c) }
@@ -118,6 +123,9 @@ func (f *fakeEx) PlaceOrder(_ context.Context, r exchangex.PlaceReq) (exchangex.
 }
 func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 	f.note("cancel")
+	if f.onCancel != nil {
+		f.onCancel(cid)
+	}
 	if f.dead {
 		return errors.New("fake: the key is turned off")
 	}
@@ -138,7 +146,10 @@ func (f *fakeEx) CancelOrder(ctx context.Context, _, _, cid string) error {
 	f.canceled[cid] = true
 	return nil
 }
-func (f *fakeEx) OrderStatus(_ context.Context, _, id, cid string) (exchangex.Order, error) {
+func (f *fakeEx) OrderStatus(_ context.Context, symbol, id, cid string) (exchangex.Order, error) {
+	if f.onStatus != nil {
+		f.onStatus(symbol, id, cid)
+	}
 	if f.badReads > 0 {
 		f.badReads--
 		return exchangex.Order{}, errors.New("fake: the venue did not answer")
@@ -146,13 +157,16 @@ func (f *fakeEx) OrderStatus(_ context.Context, _, id, cid string) (exchangex.Or
 	if cid != "" && cid == f.gone {
 		return exchangex.Order{}, fmt.Errorf("fake: %w", exchangex.ErrOrderNotFound)
 	}
+	if f.filled(cid) && f.noSize {
+		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled"}, nil
+	}
 	if f.filled(cid) {
 		return exchangex.Order{ID: id, ClientOID: cid, Status: "filled", Filled: f.orders[cid].Qty}, nil
 	}
 	if f.book && !f.canceled[cid] {
-		return exchangex.Order{ID: id, ClientOID: cid, Status: "open"}, nil
+		return exchangex.Order{ID: id, ClientOID: cid, Status: "open", Filled: f.part[cid]}, nil
 	}
-	return exchangex.Order{ID: id, ClientOID: cid, Status: "canceled"}, nil
+	return exchangex.Order{ID: id, ClientOID: cid, Status: "canceled", Filled: f.part[cid]}, nil
 }
 func (f *fakeEx) Rules(context.Context, string) (exchangex.SymbolRules, error) {
 	return exchangex.SymbolRules{Tick: 0.01, Step: 0.001, MinQty: 0.001, Base: "BTC"}, nil

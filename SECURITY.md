@@ -77,6 +77,9 @@ lock the stop looks again: when the loop filled an order in between, it
 stops there with NEEDS_PERSON. The loop's halt has then cancelled the
 bot's orders and ended the loop, so the position stays unwatched until a
 person acts: `cuwan run stop NAME --flatten`, or a close on the exchange.
+After its own cancels the stop looks once more. When an order filled right
+before its cancel, the bot is halted, not stopped, and the answer is the
+same.
 
 A position opened outside Cuwan on the same symbol (by hand, or by
 another program on the same account) is not counted, the same as with
