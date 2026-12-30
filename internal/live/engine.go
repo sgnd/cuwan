@@ -48,12 +48,28 @@ const (
 	// over at least pendingGrace.
 	pendingMisses = 3
 	pendingGrace  = 2 * time.Minute
+	// An order that still shows open after its cancel is read cancelReads
+	// times, cancelReadGap apart.
+	cancelReads   = 5
+	cancelReadGap = 400 * time.Millisecond
 	// Eps is the size below which a position counts as flat.
 	Eps = 1e-12
 )
 
 // now is the clock; tests replace it.
 var now = time.Now
+
+// pause waits for d, or until ctx ends; tests replace it.
+var pause = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // Saver persists the runtime. The engine calls it before and after every
 // order it sends.
@@ -457,24 +473,41 @@ func CancelAll(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *s
 }
 
 // cancelOne cancels one order and records what the venue then says of it.
+// A venue may answer a status read from a copy that is behind its book, so
+// an order that still shows open right after its cancel is read again: it
+// may have filled just before. When it stays open, cancelOne fails and the
+// order keeps its state, so no caller takes it for cancelled without a fill.
 func cancelOne(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *store.Order) error {
 	err := ex.CancelOrder(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
 	if err != nil && !errors.Is(err, exchangex.ErrOrderNotFound) {
 		return fmt.Errorf("cancel %s: %w", o.ClientOID, err)
 	}
-	got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
-	switch {
-	case errors.Is(err, exchangex.ErrOrderNotFound):
-		o.Status = StatusFailed // cancelled by client ID before it ever existed
-	case err != nil:
-		return fmt.Errorf("status of %s after its cancel: %w", o.ClientOID, err)
-	default:
-		apply(o, got)
-		if o.Status == StatusOpen || o.Status == StatusPending || o.Status == StatusUnknown {
-			o.Status = StatusCanceled
+	for read := 1; ; read++ {
+		got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
+		if errors.Is(err, exchangex.ErrOrderNotFound) {
+			o.Status = StatusFailed // cancelled by client ID before it ever existed
+			return nil
 		}
+		if err != nil {
+			return fmt.Errorf("status of %s after its cancel: %w", o.ClientOID, err)
+		}
+		if got.Status == StatusFilled || got.Status == StatusCanceled {
+			apply(o, got)
+			return nil
+		}
+		if read < cancelReads {
+			if err := pause(ctx, cancelReadGap); err != nil {
+				return fmt.Errorf("status of %s after its cancel: %w", o.ClientOID, err)
+			}
+			continue
+		}
+		if got.Status == StatusOpen {
+			return fmt.Errorf("the venue still shows %s open after its cancel", o.ClientOID)
+		}
+		apply(o, got) // a state Cuwan does not know, but the cancel was taken
+		o.Status = StatusCanceled
+		return nil
 	}
-	return nil
 }
 
 // covered returns the venue's own measure of the bot's size: the signed

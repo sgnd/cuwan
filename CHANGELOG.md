@@ -42,6 +42,12 @@ its highlights; the sections below them give the details. Versions follow
   NEEDS_PERSON; the bot is then halted and its position stays unwatched
   until a person runs `run stop --flatten` or closes it on the exchange.
 
+### Fixed
+
+- After a cancel, Cuwan reads the order's state again while the exchange
+  still shows it open, so a fill right before the cancel is counted. When
+  the order stays open, the command says so and keeps it as open.
+
 ### Rollback
 
 Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it.
