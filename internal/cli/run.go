@@ -541,7 +541,7 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		return stopNotSaved(ctx, &bot, drv, &rt, onBook, flatten, notSaved)
 	case err != nil && flatten:
 		alert(name, "flatten failed: "+err.Error())
-		return out.Fail("run.stop", fmt.Errorf("flatten: %w (bot left as is; retry or close by hand)", err), 1)
+		return out.Fail("run.stop", fmt.Errorf("flatten: %w (the bot is not marked stopped; check your position and balance on the exchange before you retry or close by hand)", err), 1)
 	case err != nil:
 		return out.Fail("run.stop", fmt.Errorf("%w (bot left as is; retry)", err), 1)
 	}

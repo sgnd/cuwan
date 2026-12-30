@@ -48,12 +48,30 @@ const (
 	// over at least pendingGrace.
 	pendingMisses = 3
 	pendingGrace  = 2 * time.Minute
+	// An order whose end is due (cancelled, or sent as IOC) is read up to
+	// finalReads times, finalReadGap apart, until the venue shows its end.
+	finalReads   = 5
+	finalReadGap = 400 * time.Millisecond
+	// flattenTries is how often a flatten tries to cancel the bot's orders.
+	flattenTries = 2
 	// Eps is the size below which a position counts as flat.
 	Eps = 1e-12
 )
 
 // now is the clock; tests replace it.
 var now = time.Now
+
+// pause waits for d, or until ctx ends; tests replace it.
+var pause = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // Saver persists the runtime. The engine calls it before and after every
 // order it sends.
@@ -219,17 +237,25 @@ func Reconcile(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *s
 	return nil
 }
 
-// apply copies a venue answer onto a runtime order.
+// apply copies a venue answer onto a runtime order. A venue may answer from
+// a copy that is behind its book, so a fill that is recorded never shrinks
+// and a filled order stays filled.
 func apply(o *store.Order, got exchangex.Order) {
 	if got.ID != "" {
 		o.ExchangeID = got.ID
 	}
+	o.Filled = math.Max(o.Filled, got.Filled)
+	if o.Status == StatusFilled {
+		return
+	}
 	o.Status = got.Status
-	o.Filled = got.Filled
 	if got.Status == StatusFilled && o.Filled == 0 {
 		o.Filled = o.Qty
 	}
 }
+
+// final reports whether a venue state ends an order.
+func final(status string) bool { return status == StatusFilled || status == StatusCanceled }
 
 // Step reconciles, runs the guard, applies the exits, and refills filled
 // grid orders.
@@ -294,7 +320,7 @@ func syncBook(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *st
 			ok = ok && o.ClientOID != ""
 		}
 		if ok {
-			rt.Orders[i].Filled = b.Filled // partial fills count toward the net size
+			rt.Orders[i].Filled = math.Max(o.Filled, b.Filled) // partial fills count toward the net size
 			continue
 		}
 		got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
@@ -402,18 +428,55 @@ func position(ctx context.Context, bot *store.Bot, ex exchangex.Exchange) (excha
 // never buys back by itself (SoldNote says so). It refuses when the venue
 // position or balance does not cover the bot's own size, and checks that
 // the close filled.
+//
+// An order that does not cancel, or whose end does not show after its
+// cancel, does not keep a futures bot
+// from its protective close: the size the bot knows of is closed
+// reduce-only, and Flatten still fails, so a person looks at the rest.
+// Reduce-only limits that close to the account's position, not to the
+// bot's. On spot a sell has no limit at all, so Flatten stops there. It
+// also stops when the unsettled order is an earlier close: another one
+// could close the same size twice.
 func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
 	if err := Reconcile(ctx, bot, ex, rt, save); err != nil {
 		return err
 	}
-	if err := CancelAll(ctx, bot, ex, rt, save); err != nil {
-		return err
+	left, unsaved := cancelOrders(ctx, bot, ex, rt, save)
+	for try := 1; left != nil && unsaved == nil && try < flattenTries; try++ {
+		left, unsaved = cancelOrders(ctx, bot, ex, rt, save)
+	}
+	if unsaved != nil || (left != nil && (!bot.Futures || closeUnsettled(rt))) {
+		return joined(left, unsaved)
 	}
 	if err := closeNet(ctx, bot, ex, rt, save); err != nil {
-		return err
+		return joined(left, err)
+	}
+	if left != nil {
+		return fmt.Errorf("%w; the size cuwan knows of is closed", left)
 	}
 	rt.Status = "stopped"
 	return save()
+}
+
+// closeUnsettled reports whether a close was sent whose end is not known.
+func closeUnsettled(rt *store.Runtime) bool {
+	for _, o := range rt.Orders {
+		if o.Close && (o.Status == StatusOpen || o.Status == StatusPending || o.Status == StatusUnknown) {
+			return true
+		}
+	}
+	return false
+}
+
+// joined is a and b as one error, a first; either may be nil.
+func joined(a, b error) error {
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	}
+	return fmt.Errorf("%w; %w", a, b)
 }
 
 // CancelAll cancels the bot's open and pending orders (pending ones by
@@ -425,57 +488,109 @@ func Flatten(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *sto
 // would leave the rest of the orders on the book with nothing watching
 // them. Cancelling again is safe: a cancelled order is never refilled.
 func CancelAll(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) error {
-	var left []string
-	var first, unsaved error
+	return joined(cancelOrders(ctx, bot, ex, rt, save))
+}
+
+// cancelOrders is CancelAll with its two failures apart: the orders not
+// known to be cancelled, and the first save that failed.
+//
+// It sends every cancel before it reads any state, so a venue that is slow
+// to show one order's end keeps no other order on the book. The orders then
+// wait together: an order that still shows open may have filled right
+// before its cancel, so it is read again.
+func cancelOrders(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *store.Runtime, save Saver) (notCancelled, unsaved error) {
+	failed := map[int]error{}
+	var waiting []int
 	for i := range rt.Orders {
 		o := &rt.Orders[i]
 		if o.Status != StatusOpen && o.Status != StatusPending && o.Status != StatusUnknown {
 			continue
 		}
-		if err := cancelOne(ctx, bot, ex, o); err != nil {
-			left = append(left, o.ClientOID)
+		if err := ex.CancelOrder(ctx, bot.Symbol, o.ExchangeID, o.ClientOID); err != nil && !errors.Is(err, exchangex.ErrOrderNotFound) {
+			failed[i] = fmt.Errorf("cancel %s: %w", o.ClientOID, err)
+			continue
+		}
+		waiting = append(waiting, i)
+	}
+	for read := 1; len(waiting) > 0; read++ {
+		var again []int
+		for _, i := range waiting {
+			done, err := readCancelled(ctx, bot, ex, &rt.Orders[i], read == finalReads)
+			switch {
+			case err != nil:
+				failed[i] = err
+			case !done:
+				again = append(again, i)
+			default:
+				if err := save(); err != nil && unsaved == nil {
+					unsaved = fmt.Errorf("the cancels that went through are not recorded in the cuwan folder: %w", err)
+				}
+			}
+		}
+		waiting = again
+		if len(waiting) == 0 {
+			break
+		}
+		if err := pause(ctx, finalReadGap); err != nil {
+			for _, i := range waiting {
+				failed[i] = fmt.Errorf("status of %s after its cancel: %w", rt.Orders[i].ClientOID, err)
+			}
+			break
+		}
+	}
+	var left []string
+	var first error
+	for i := range rt.Orders {
+		if err := failed[i]; err != nil {
+			left = append(left, rt.Orders[i].ClientOID)
 			if first == nil {
 				first = err
 			}
-			continue
-		}
-		if err := save(); err != nil && unsaved == nil {
-			unsaved = fmt.Errorf("the cancels that went through are not recorded in the cuwan folder: %w", err)
 		}
 	}
-	var notCancelled error
-	if len(left) > 0 {
-		notCancelled = fmt.Errorf("%d orders not cancelled (%s): %w", len(left), strings.Join(left, ", "), first)
+	if first != nil {
+		notCancelled = fmt.Errorf("%d orders not cancelled (%s): %w; %s", len(left), strings.Join(left, ", "), first, checkVenue)
 	}
-	switch {
-	case notCancelled != nil && unsaved != nil:
-		return fmt.Errorf("%w; %w", notCancelled, unsaved)
-	case notCancelled != nil:
-		return notCancelled
-	}
-	return unsaved
+	return notCancelled, unsaved
 }
 
-// cancelOne cancels one order and records what the venue then says of it.
-func cancelOne(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *store.Order) error {
-	err := ex.CancelOrder(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
-	if err != nil && !errors.Is(err, exchangex.ErrOrderNotFound) {
-		return fmt.Errorf("cancel %s: %w", o.ClientOID, err)
-	}
+// readCancelled records what the venue says of an order after its cancel.
+// done is false while the answer may be behind the book: the order still
+// shows open, or it is not found. On the last read an
+// order without a known end is an error and keeps that state, open or
+// unknown, so no caller takes it for cancelled without a fill. An order not
+// found by then is gone, as venues drop old cancelled orders; one sent less
+// than pendingGrace ago is not, since it may have filled: a lost fill makes
+// the bot's own size wrong, and the close that follows from it.
+func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *store.Order, last bool) (done bool, err error) {
 	got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
 	switch {
 	case errors.Is(err, exchangex.ErrOrderNotFound):
-		o.Status = StatusFailed // cancelled by client ID before it ever existed
-	case err != nil:
-		return fmt.Errorf("status of %s after its cancel: %w", o.ClientOID, err)
-	default:
-		apply(o, got)
-		if o.Status == StatusOpen || o.Status == StatusPending || o.Status == StatusUnknown {
-			o.Status = StatusCanceled
+		if !last {
+			return false, nil
 		}
+		if now().Sub(o.SentAt) < pendingGrace {
+			return false, fmt.Errorf("the venue does not find %s, sent less than %s ago; try again after that", o.ClientOID, pendingGrace)
+		}
+		o.Status = StatusFailed // it never reached the venue, or the venue forgot it
+		return true, nil
+	case err != nil:
+		return false, fmt.Errorf("status of %s after its cancel: %w", o.ClientOID, err)
+	case final(got.Status):
+		apply(o, got)
+		return true, nil
+	case !last:
+		return false, nil
 	}
-	return nil
+	apply(o, got)
+	if o.Status == StatusOpen {
+		return false, fmt.Errorf("the venue still shows %s open after its cancel", o.ClientOID)
+	}
+	return false, fmt.Errorf("the venue gives %s a state cuwan does not know after its cancel", o.ClientOID)
 }
+
+// checkVenue ends every error about an order whose end is not known.
+const checkVenue = "check your position and balance on the exchange"
 
 // covered returns the venue's own measure of the bot's size: the signed
 // futures position, or the free base asset on spot (only a long can be
@@ -540,13 +655,11 @@ func closeNet(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *st
 		}
 		i, err := place(ctx, ex, rt, save, req, true, true, "")
 		if err != nil {
-			return err
+			return fmt.Errorf("the close was not confirmed: %w; %s", err, checkVenue)
 		}
-		got, err := ex.OrderStatus(ctx, bot.Symbol, rt.Orders[i].ExchangeID, req.ClientOID)
-		if err != nil {
-			return err
+		if err := settleClose(ctx, bot, ex, &rt.Orders[i]); err != nil {
+			return joined(err, save()) // never a second close while this one is unsettled
 		}
-		apply(&rt.Orders[i], got) // an IOC ends filled or canceled, maybe partly filled
 		if err := save(); err != nil {
 			return err
 		}
@@ -562,4 +675,31 @@ func closeNet(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *st
 		return fmt.Errorf("venue went from %g to %g, not down by the bot's %g; check the venue", before, after, start)
 	}
 	return nil
+}
+
+// settleClose reads a close order until the venue shows its end: an IOC
+// ends filled or canceled, maybe partly filled. A close whose end is not
+// known fails, because another one could sell more than the bot's own size.
+func settleClose(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o *store.Order) error {
+	if o.Status == StatusFilled {
+		return nil // the venue said so when it took the order
+	}
+	for read := 1; ; read++ {
+		got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
+		if err != nil && !errors.Is(err, exchangex.ErrOrderNotFound) {
+			return fmt.Errorf("status of the close %s: %w; %s", o.ClientOID, err, checkVenue)
+		}
+		if err == nil {
+			apply(o, got)
+			if final(o.Status) {
+				return nil
+			}
+		}
+		if read == finalReads {
+			return fmt.Errorf("the venue does not show the end of the close %s, and cuwan sends no other one; %s", o.ClientOID, checkVenue)
+		}
+		if err := pause(ctx, finalReadGap); err != nil {
+			return fmt.Errorf("status of the close %s: %w; %s", o.ClientOID, err, checkVenue)
+		}
+	}
 }

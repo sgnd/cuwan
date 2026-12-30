@@ -690,8 +690,15 @@ func TestRunStopWithAFolderThatCannotBeWritten(t *testing.T) {
 			if c.refuse {
 				fx.refuse = onBook[0]
 			}
-			if c.gone {
+			if c.gone { // an old order: a fresh one that is not found may have filled
 				fx.gone = onBook[0]
+				changeStore(t, func(s *store.State) {
+					rt := s.Runtimes["g"]
+					for i := range rt.Orders {
+						rt.Orders[i].SentAt = time.Now().Add(-time.Hour)
+					}
+					s.Runtimes["g"] = rt
+				})
 			}
 			if c.filled {
 				fx.done = onBook[0]
