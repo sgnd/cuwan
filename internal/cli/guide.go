@@ -34,12 +34,15 @@ const guideText = `Cuwan agent playbook
    cuwan bot add NAME --exchange EX --symbol SYM --lower N --upper N --levels N --order-size N
    Range exits: --on-exit stop|pause|trail (pause is the default), --take-profit, --stop-loss.
 6. Leverage is capped at 20x. The preventive close before liquidation is always on.
-7. cuwan run start NAME --dry-run is always allowed. A live start, run stop and rm need
-   a person's yes: in a window on macOS, typed at the terminal on Linux. An agent gets
-   NEEDS_PERSON with the command and the question to show the person. Never answer that
-   question yourself.
+7. cuwan run start NAME --dry-run is always allowed, and so is cuwan run stop NAME of a
+   bot that holds no position: it cancels the bot's orders and marks it stopped. A live
+   start, run stop --flatten, run stop of a bot that holds a position (the position
+   stays open and Cuwan no longer runs the preventive close) and rm need a person's
+   yes: in a window on macOS, typed at the terminal on Linux. An agent gets
+   NEEDS_PERSON with the command and the question to show the person. Never answer
+   that question yourself.
    Never end a live loop with a signal or kill. SIGINT, SIGTERM or SIGHUP cancels the
-   bot's orders and halts it; the person then runs cuwan run stop. kill -9 leaves the orders.
+   bot's orders and halts it; cuwan run stop then marks it stopped. kill -9 leaves the orders.
    A futures exchange needs --leverage, a whole number from 1 to 20.
 8. cuwan guide install --project (or --dry-run) adds the skill for agents; the home-wide
    install is for a person.`

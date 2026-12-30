@@ -175,8 +175,17 @@ lists every way a loop ends and what each leaves on the exchange.
 ## Safety
 
 - `run start`, `run stop`, `bot rm` and `secret rm` ask you every time; no
-  flag skips the question. An agent that sets `CUWAN_AGENT=1` gets
-  NEEDS_PERSON with the command and the question to hand to you.
+  flag skips the question. One exception below. An agent that sets
+  `CUWAN_AGENT=1` gets NEEDS_PERSON with the command and the question to
+  hand to you.
+- `run stop` without `--flatten` of a bot that holds no position asks no
+  one, so your own script, a schedule or an agent can stop it. It cancels
+  only the bot's own orders, by the order IDs in this Cuwan folder, and
+  marks the bot stopped. Cuwan reads each open order of the bot on the
+  exchange first. When the bot holds a position, an order's fill is not
+  known yet, or that read fails, it asks, because the position stays open
+  on the exchange and Cuwan no longer runs the preventive close; an agent
+  gets NEEDS_PERSON.
 - The start question shows every setting of the bot and checks that
   nothing changed before it starts: LIVE or testnet, the exchange, the
   symbol, spot or futures with its leverage, the range and levels, the
@@ -197,7 +206,8 @@ lists every way a loop ends and what each leaves on the exchange.
   same user can give that yes and can read the store key, so run agents
   as another user or in a container when that matters.
 - The window is shown at the Mac's own screen only. Over SSH there is no
-  yes, also for `run stop`. To stop a bot from afar, first turn off or
+  yes, also for `run stop`, apart from a plain stop of a bot that holds no
+  position. To stop a bot from afar, first turn off or
   delete its API key on the exchange's own site or app, so it can place no
   new order, then cancel its orders there; a futures position stays open
   until you close it there. With its key turned off, Cuwan cannot cancel

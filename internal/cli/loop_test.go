@@ -231,7 +231,7 @@ func TestRunStopEndsARunningLoop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if code := stop(e, "g", flatten, shownTerms(t, e)); code != 0 {
+			if code := stop(e, "g", flatten, true, shownTerms(t, e)); code != 0 {
 				t.Fatalf("run stop: code %d", code)
 			}
 			if signalled != 1 {
@@ -390,7 +390,7 @@ func TestRunStopReachesAStartPlacingTheGrid(t *testing.T) {
 			return
 		}
 		shown := shownTerms(t, e)
-		go func() { stopped <- stop(e, "g", false, shown) }()
+		go func() { stopped <- stop(e, "g", false, true, shown) }()
 		select {
 		case pid := <-signalled:
 			if pid != os.Getpid() {
@@ -612,7 +612,7 @@ func stopOutput(t *testing.T, e *env, flatten bool) (code int, msg, alert string
 	}
 	stdout, stderr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = ow, ew
-	code = stop(e, "g", flatten, shownTerms(t, e))
+	code = stop(e, "g", flatten, true, shownTerms(t, e))
 	os.Stdout, os.Stderr = stdout, stderr
 	_ = ow.Close()
 	_ = ew.Close()

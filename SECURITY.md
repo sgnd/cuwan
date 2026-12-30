@@ -56,8 +56,43 @@ back a whole older copy of `store.sealed`, and that copy opens unnoticed.
 ## The person's yes
 
 `cuwan run start`, `run stop`, `bot rm` and `secret rm` ask a person every
-time, and so does `secret set` of a key that a bot trades with while it is
-not stopped. No flag skips the question.
+time, and so does `secret set` of a key that a bot trades
+with while it is not stopped. No flag skips the question.
+
+One stop asks no one, also an agent or a script: `run stop` without
+`--flatten` of a bot whose run holds no position. It cancels the bot's own
+orders, by the client order IDs recorded in this Cuwan folder, never every
+order on the symbol or the account, and marks the bot stopped. A bot of
+another Cuwan folder, on this or another machine, is not in this store, so
+it cannot be stopped from here.
+
+Cuwan decides "holds no position" from the fills the run recorded, the
+same net that the preventive close and `--flatten` use, and from a read of
+each order the run records as open on the exchange, which finds a fill
+the run has not recorded yet. An order whose fill is not known yet
+(pending or unknown), and a read that fails, count as a position. With a
+position the stop asks, and says that the position stays open on the
+exchange and Cuwan no longer runs the preventive close. Under the bot's
+lock the stop looks again: when the loop filled an order in between, it
+stops there with NEEDS_PERSON. The loop's halt has then cancelled the
+bot's orders and ended the loop, so the position stays unwatched until a
+person acts: `cuwan run stop NAME --flatten`, or a close on the exchange.
+
+A position opened outside Cuwan on the same symbol (by hand, or by
+another program on the same account) is not counted, the same as with
+`--flatten` and the preventive close: Cuwan counts only the fills of the
+bot's own orders.
+
+| An agent or a script | can | cannot |
+|---|---|---|
+| without a person | stop a bot of this Cuwan folder that holds no position, and cancel its orders (`run stop`); read; `run start --dry-run` | stop a bot that holds a position, close a position (`run stop --flatten`), start a live run, remove a bot, remove a secret, replace the key a bot that is not stopped trades with |
+
+The worst case of a plain stop without a person is a bot with no position
+stopped against the person's wish: its orders are gone and it trades no
+more until a person starts it. The preventive close runs only inside the
+live loop, which is why a stop that would leave a position unwatched asks.
+A signal to the loop, which any program that runs as you can already
+send, still halts a bot with its position open.
 
 | | macOS | Linux |
 |---|---|---|
@@ -82,7 +117,7 @@ window and in NEEDS_PERSON.
 |---|---|
 | `run start` | LIVE (real money) or TESTNET, in words; the exchange, its venue and market; the symbol; spot, or futures with its leverage; the range and the levels; the order size and the most the grid can spend; take-profit; stop-loss; what happens when the price leaves the range; the price now |
 | `run start` of a run that is on the exchange | the same, and that it resumes that run, with its number of orders; for a `trail` run, the range the run trades |
-| `run stop`, `run stop --flatten` | the same settings, the number of orders it cancels, and with `--flatten` that it closes the bot's position at the market price |
+| `run stop`, `run stop --flatten` | the same settings, the number of orders it cancels, and with `--flatten` that it closes the bot's position at the market price; without it, that the position stays open on the exchange and Cuwan no longer runs the preventive close |
 | `secret set` of a key that a bot trades with while it is not stopped | the bot's settings, that the account behind its exchange changes, and what the run can still do |
 
 - Before the first order, the start reads the bot, its exchange and the
@@ -101,7 +136,7 @@ window and in NEEDS_PERSON.
 - A run keeps the fingerprint of what it started with. A resume of a run
   whose bot or key is no longer the one it started with is refused, and so
   is `run stop --flatten`; `run stop` without `--flatten` warns in its
-  question.
+  question, or in its answer when it asks no one.
 - While a bot is starting, running or stopping, `bot edit` and `bot rm`
   are refused, and so is `secret set` of its exchange's key.
 - While a bot is not stopped, `secret set` of its exchange's key asks a
@@ -124,7 +159,7 @@ window and in NEEDS_PERSON.
 | Six failed steps in a row (the exchange or the Cuwan folder fails), or a close that fails | the bot | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted (when the Cuwan folder cannot be written, see below) |
 | The grid cannot be placed, a resume fails, or an audit entry cannot be written once the grid is placed or the run resumed | the exchange, or the Cuwan folder | the same: its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted (when the Cuwan folder cannot be written, see below) |
 | SIGINT (Ctrl-C), SIGHUP (a closed terminal) or SIGTERM (the system stopping the process), from the moment `run start` holds the bot's lock, also while it places the grid or resumes | a person, and any program that runs as you | its orders are cancelled where the exchange answers within 30 seconds; its position stays open; the bot is halted |
-| `cuwan run stop` | a person who says yes | it sends SIGTERM to the loop, as above, also while `run start` places the grid or resumes, then cancels what is left and marks the bot stopped; with `--flatten` it also closes the bot's own position (when Cuwan cannot save to its folder, see below) |
+| `cuwan run stop` | for a bot that holds no position, anyone who runs Cuwan as you, with no question; otherwise, and with `--flatten`, a person who says yes | it sends SIGTERM to the loop, as above, also while `run start` places the grid or resumes, then cancels what is left and marks the bot stopped; with `--flatten` it also closes the bot's own position (when Cuwan cannot save to its folder, see below) |
 | SIGKILL (`kill -9`), a signal Cuwan does not catch such as SIGQUIT (`Ctrl-\`), a crash, a computer that loses power | anything | its orders stay on the exchange and nothing watches them; `cuwan run start` resumes the run |
 
 - A cancel that fails does not stop the others. The halt reason and its
@@ -157,7 +192,7 @@ window and in NEEDS_PERSON.
 - Once the loop has ended, nothing watches the position, so the preventive
   close does not run. Close it with `cuwan run stop NAME --flatten`, or on
   the exchange.
-- A halted bot does not start again until a person runs `cuwan run stop
+- A halted bot does not start again until someone runs `cuwan run stop
   NAME`. After `kill -9`, a crash or a power loss, `cuwan run start`
   resumes the same run by client order ID, and `cuwan run stop` cancels.
 

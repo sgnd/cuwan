@@ -483,9 +483,10 @@ func TestPriceMovedAfterTheYes(t *testing.T) {
 }
 
 // A trail run trades a range that moved with the price. Its resume and stop
-// questions show that range, not only the bot's own.
+// questions show that range, not only the bot's own. The bot holds a
+// position, so the plain stop asks.
 func TestTrailRunQuestionsShowTheRunRange(t *testing.T) {
-	fx := &fakeEx{perms: permsTrade}
+	fx := &fakeEx{perms: permsTrade, fillBuys: true}
 	setup(t, fx)
 	changeStore(t, func(s *store.State) { b := s.Bots["g"]; b.OnExit = live.OnExitTrail; s.Bots["g"] = b })
 	asPerson(t, "y")
@@ -555,7 +556,7 @@ func TestStopOfARunWhoseKeyChanged(t *testing.T) {
 	}
 	noOrderSent(t, fx, "flatten")
 	tty, window, hint := threeQuestions(t, "run", "stop", "g")
-	sameEverywhere(t, tty, window, hint, []string{"started with other settings or another key"}, nil)
+	sameEverywhere(t, tty, window, hint, []string{"started with other settings or another key", "Cuwan no longer runs the preventive close"}, nil)
 }
 
 // A start that resumes a run says so in its question, with the run's order

@@ -88,10 +88,10 @@ func TestWorkflows(t *testing.T) {
 	want(t, w.run("", nil, "balance", "nox"), 1, false)
 
 	// The person check: an agent gets NEEDS_PERSON for a live start, a stop
-	// and a removal, and nothing changes.
+	// that closes the position and a removal, and nothing changes.
 	for _, c := range []struct{ args, command string }{
 		{"run start grid1", "cuwan run start grid1"},
-		{"run stop grid1", "cuwan run stop grid1"},
+		{"run stop grid1 --flatten", "cuwan run stop grid1 --flatten"},
 		{"bot rm grid1", "cuwan bot rm grid1"},
 	} {
 		e = want(t, w.run("", agent, strings.Fields(c.args)...), 1, false)
@@ -100,6 +100,11 @@ func TestWorkflows(t *testing.T) {
 		}
 	}
 	w.golden("bot-rm-agent.json", w.run("", agent, "bot", "rm", "grid1").stdout)
+	// A plain stop asks no one. grid1 has not run, so it has no orders to
+	// cancel: the stop says so and sends the stub nothing.
+	stopped := w.run("", agent, "run", "stop", "grid1")
+	want(t, stopped, 0, true)
+	w.golden("run-stop-agent.json", stopped.stdout)
 	for _, r := range w.stub.requests() {
 		if !strings.HasPrefix(r, "GET ") {
 			t.Fatalf("the stub got a request that is not a read: %s", r)
