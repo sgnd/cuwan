@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -34,17 +36,23 @@ type mutationRun struct {
 	args   []string
 	env    []string
 	report string // what gremlins writes to --output; empty: no report
+	store  string // the same for internal/store
 	toolRC string // gremlins' exit code; empty: 0
 	says   string // a line gremlins prints
 	testRC string // the exit code of go test; empty: 0
+	instRC string // the exit code of go install; empty: 0
 	limit  string // the command the time limit ends: "test" or "unleash"
 	stale  bool   // the scratch folder holds a report of an earlier run
+
+	missing string            // go, jq or timeout: not on the PATH
+	broken  string            // a command that always fails with code 2
+	setup   func(work string) // changes the repository before the run
 }
 
 type mutationResult struct {
 	code                       int
 	out, summary, report, logs string
-	calls                      string // the arguments of go and gremlins
+	calls                      string // the arguments of go, gremlins and timeout
 	wrote                      bool   // MUTATION_OUT exists
 }
 
@@ -54,7 +62,9 @@ const (
 echo "go $*" >>"$FAKE/calls"
 echo "TOOL-LOG go output"
 case $1 in
-install) mkdir -p "$GOBIN" && cp "$FAKE/gremlins" "$GOBIN/gremlins" ;;
+install)
+  [ "${FAKE_INSTALL_RC:-0}" -eq 0 ] || exit "$FAKE_INSTALL_RC"
+  mkdir -p "$GOBIN" && cp "$FAKE/gremlins" "$GOBIN/gremlins" ;;
 test)
   [ "${FAKE_TEST_RC:-0}" -eq 0 ] || exit "$FAKE_TEST_RC"
   printf 'ok  \texample.com/m\t20.000s\n' ;;
@@ -64,14 +74,17 @@ esac
 echo "gremlins $*" >>"$FAKE/calls"
 echo "TOOL-LOG LIVED at guard.go:4302:6"
 [ -z "${FAKE_SAYS:-}" ] || echo "$FAKE_SAYS"
+report=$FAKE/report
+case "$*" in *" ./internal/store") report=$FAKE/report.store ;; esac
 while [ "$#" -gt 0 ]; do
-  if [ "$1" = --output ] && [ -s "$FAKE/report" ]; then cp "$FAKE/report" "$2"; fi
+  if [ "$1" = --output ] && [ -s "$report" ]; then cp "$report" "$2"; fi
   shift
 done
 exit "${FAKE_TOOL_RC:-0}"
 `
 	// timeout -k 30 SECONDS COMMAND...
 	fakeTimeout = `#!/bin/sh
+echo "timeout $*" >>"$FAKE/calls"
 shift 3
 case " $* " in *" ${FAKE_LIMIT:-none} "*) exit 124 ;; esac
 exec "$@"
@@ -104,16 +117,42 @@ func runMutation(t *testing.T, c mutationRun) mutationResult {
 	write(filepath.Join(fake, "gremlins"), fakeGremlins, 0o700)
 	write(filepath.Join(fake, "timeout"), fakeTimeout, 0o700)
 	write(filepath.Join(fake, "report"), c.report, 0o600)
+	write(filepath.Join(fake, "report.store"), c.store, 0o600)
+	path := os.Getenv("PATH")
+	if c.missing != "" {
+		// a PATH of only what the script needs up to its check of the tools
+		path = t.TempDir()
+		for _, tool := range []string{"sort", "date", "mkdir", "jq"} {
+			found, err := exec.LookPath(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(found, filepath.Join(path, tool)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, d := range []string{path, fake} {
+			if err := os.Remove(filepath.Join(d, c.missing)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		}
+	}
+	if c.broken != "" {
+		write(filepath.Join(fake, c.broken), "#!/bin/sh\nexit 2\n", 0o700)
+	}
+	if c.setup != nil {
+		c.setup(work)
+	}
 	if c.stale {
 		write(filepath.Join(scratch, "internal-live.json"), guardKilled, 0o600)
 	}
 	report, summary := filepath.Join(scratch, "out.tsv"), filepath.Join(scratch, "summary.md")
 	cmd := exec.Command("sh", append([]string{script("ci/mutation.sh")}, c.args...)...)
 	cmd.Dir = work
-	cmd.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"),
+	cmd.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+path,
 		"GITHUB_ACTIONS=", "CUWAN_MUTATION_PRIVATE_CI=", "MUTATION_LIMIT=",
 		"MUTATION_DIR="+scratch, "MUTATION_OUT="+report, "GITHUB_STEP_SUMMARY="+summary,
-		"FAKE="+fake, "FAKE_SAYS="+c.says, "FAKE_TOOL_RC="+c.toolRC, "FAKE_TEST_RC="+c.testRC, "FAKE_LIMIT="+c.limit)
+		"FAKE="+fake, "FAKE_SAYS="+c.says, "FAKE_TOOL_RC="+c.toolRC, "FAKE_TEST_RC="+c.testRC, "FAKE_INSTALL_RC="+c.instRC, "FAKE_LIMIT="+c.limit)
 	cmd.Env = append(cmd.Env, c.env...)
 	b, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
@@ -240,6 +279,12 @@ func TestMutationWithoutAResultFails(t *testing.T) {
 		code int
 		says string
 	}{
+		"install failed":          {mutationRun{report: guardKilled, instRC: "1"}, 5, "installing gremlins failed"},
+		"go missing":              {mutationRun{report: guardKilled, missing: "go"}, 5, "go is not installed"},
+		"jq missing":              {mutationRun{report: guardKilled, missing: "jq"}, 5, "jq is not installed"},
+		"timeout missing":         {mutationRun{report: guardKilled, missing: "timeout"}, 5, "timeout is not installed"},
+		"jq fails":                {mutationRun{report: guardKilled, broken: "jq"}, 5, none},
+		"awk fails":               {mutationRun{report: guardKilled, broken: "awk"}, 5, none},
 		"tests red":               {mutationRun{report: guardKilled, testRC: "1"}, 4, none},
 		"limit in the tests":      {mutationRun{report: guardKilled, limit: "test"}, 6, none},
 		"limit in the tool":       {mutationRun{report: guardKilled, limit: "unleash"}, 6, none},
@@ -288,6 +333,108 @@ func TestMutationWarnsAboutAShortRun(t *testing.T) {
 		}
 		if !strings.Contains(r.out, "3 mutants, 3 run; tests without a mutant 20.000 s, mutation run "+took+" s") {
 			t.Errorf("run of %s s: the numbers are not printed:\n%s", took, r.out)
+		}
+	}
+}
+
+// A file whose mutants are all not viable does not pass: no test judged it.
+// gremlins ends with 19 when that holds for the whole package.
+func TestMutationWithNoViableMutantIsNotAPass(t *testing.T) {
+	one := `{"elapsed_time":600,"files":[{"file_name":"guard.go","mutations":[{"type":"X","status":"NOT VIABLE","line":1,"column":1}]}]}`
+	for _, rc := range []string{"0", "19"} {
+		r := runMutation(t, mutationRun{args: []string{"internal/live/guard.go"}, report: one, toolRC: rc})
+		if r.code != 7 || !strings.Contains(r.out, "internal/live/guard.go: no mutant could be judged") {
+			t.Errorf("gremlins ended with %s: code %d, want 7 and the reason:\n%s", rc, r.code, r.out)
+		}
+	}
+}
+
+// MUTATION_OUT is emptied, so a name that does not end in .tsv and a file
+// that git tracks are refused and keep their text. Another .tsv is
+// overwritten.
+func TestMutationDoesNotEmptyAFileThatIsNotAReport(t *testing.T) {
+	for name, want := range map[string]int{"notes.txt": 2, "tracked.tsv": 2, "old.tsv": 0} {
+		t.Run(name, func(t *testing.T) {
+			var file string
+			r := runMutation(t, mutationRun{
+				args:   []string{"internal/live/guard.go"},
+				env:    []string{"MUTATION_OUT=" + name},
+				report: guardKilled,
+				setup: func(work string) {
+					file = filepath.Join(work, name)
+					if err := os.WriteFile(file, []byte("kept\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					git := [][]string{{"init", "-q"}}
+					if name == "tracked.tsv" {
+						git = append(git, []string{"add", name})
+					}
+					for _, args := range git {
+						cmd := exec.Command("git", args...)
+						cmd.Dir = work
+						if b, err := cmd.CombinedOutput(); err != nil {
+							t.Fatalf("git %v: %v: %s", args, err, b)
+						}
+					}
+				},
+			})
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept := string(b) == "kept\n"; r.code != want || kept != (want == 2) {
+				t.Errorf("code %d, want %d; the file kept its text: %v\n%s", r.code, want, kept, r.out)
+			}
+			if want == 2 && r.calls != "" {
+				t.Errorf("tools ran after the refusal: %q", r.calls)
+			}
+		})
+	}
+}
+
+// Files of two packages run in one call, each counted from the report of its
+// own package; when the second package fails, the first keeps its result.
+func TestMutationRunsEachPackage(t *testing.T) {
+	const store = `{"elapsed_time":600,"files":[{"file_name":"store.go","mutations":[
+{"type":"X","status":"KILLED","line":1,"column":1},{"type":"X","status":"LIVED","line":2,"column":3}]}]}`
+	args := []string{"internal/store/store.go", "internal/live/guard.go"}
+	r := runMutation(t, mutationRun{args: args, report: guardKilled, store: store})
+	if r.code != 3 || !strings.Contains(r.out, "internal/live/guard.go: 2 mutants: 1 killed, 0 lived") ||
+		!strings.Contains(r.out, "internal/store/store.go: 2 mutants: 1 killed, 1 lived") {
+		t.Errorf("code %d, want 3 and the counts of both files:\n%s", r.code, r.out)
+	}
+	want := "internal/live/guard.go\t12\t9\tARITHMETIC_BASE\tNOT VIABLE\n" +
+		"internal/store/store.go\t2\t3\tX\tLIVED\n"
+	if r.report != want {
+		t.Errorf("report:\n%s\nwant:\n%s", r.report, want)
+	}
+	for _, pkg := range []string{"live", "store"} {
+		if !strings.Contains(r.calls, "\ngo test -count=1 ./internal/"+pkg+"\n") {
+			t.Errorf("the tests of internal/%s did not run without a mutant:\n%s", pkg, r.calls)
+		}
+	}
+
+	r = runMutation(t, mutationRun{args: args, report: guardKilled})
+	if r.code != 5 || !strings.Contains(r.out, "internal/store/store.go: no result\n") ||
+		strings.Contains(r.out, "internal/live/guard.go: no result") {
+		t.Errorf("code %d, want 5 and no result for store.go only:\n%s", r.code, r.out)
+	}
+}
+
+// Each command gets the time that is left of MUTATION_LIMIT, in seconds.
+func TestMutationLimitReachesEachCommand(t *testing.T) {
+	seconds := regexp.MustCompile(`(?m)^timeout -k 30 (\d+) `)
+	for limit, most := range map[string]int{"": 3000, "2": 120} {
+		r := runMutation(t, mutationRun{args: []string{"internal/live/guard.go"}, env: []string{"MUTATION_LIMIT=" + limit}, report: guardKilled})
+		got := seconds.FindAllStringSubmatch(r.calls, -1)
+		if len(got) != 3 {
+			t.Fatalf("limit %q: %d commands under timeout, want install, test and gremlins:\n%s", limit, len(got), r.calls)
+		}
+		for _, m := range got {
+			// a minute of room for a slow runner
+			if n, err := strconv.Atoi(m[1]); err != nil || n > most || n < most-60 {
+				t.Errorf("limit %q: timeout got %s seconds, want %d or a little less", limit, m[1], most)
+			}
 		}
 	}
 }

@@ -9,7 +9,9 @@
 #   MUTATION_DIR    scratch folder (default: a new one from mktemp -d)
 #   MUTATION_OUT    report file (default: mutants.tsv in the scratch folder):
 #                   one line per mutant that is not killed, tab separated:
-#                   file, line, column, mutant type, status
+#                   file, line, column, mutant type, status. The name
+#                   ends in .tsv, and a file that git tracks is refused;
+#                   any other file there is overwritten
 #   MUTATION_LIMIT  limit for the whole run, in minutes, 1 to 9999
 #                   (default 50)
 #
@@ -18,22 +20,56 @@
 # refuses unless CUWAN_MUTATION_PRIVATE_CI=1 says the repository is private.
 #
 # Exit codes:
-#   0  every mutant of every FILE is killed or not viable
-#   1  the script itself failed
+#   0  every mutant of every FILE is killed or not viable, and each FILE
+#      has a killed one
 #   2  refused: an argument or a setting, or GitHub Actions as above
 #   3  a mutant is neither killed nor not viable
 #   4  a package's own tests do not pass without a mutant
-#   5  a tool failed or is missing, or gave no readable report
+#   5  a tool or a command of this script failed or is missing, or there is
+#      no readable report
 #   6  the limit ended the run
-#   7  a FILE has no mutants, so nothing was checked in it
+#   7  a FILE has no mutants, or none that is viable, so nothing was checked
+#      in it
 set -eu
 
 GREMLINS=github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
 
+files=
+finished=" "
+planned=
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+note() { echo "- $*" >>"$summary" || :; }
+say() {
+  echo "$*"
+  note "$*"
+}
+warn() {
+  echo "::warning::$*"
+  note "warning: $*"
+}
+# finish CODE: the only way to end the run with a code of the list above
+finish() {
+  planned=1
+  exit "$1"
+}
 refuse() {
   echo "mutation.sh: $*" >&2
-  exit 2
+  finish 2
 }
+# stop CODE MESSAGE: end the run and name the files that have no result
+stop() {
+  code=$1
+  shift
+  echo "::error::$*"
+  note "error: $*"
+  for f in $files; do
+    case $finished in *" $f "*) ;; *) say "$f: no result" ;; esac
+  done
+  finish "$code"
+}
+# a command that fails unforeseen ends the shell with a code of its own,
+# which could read as another one of the list
+trap 'rc=$?; [ -n "$planned" ] || stop 5 "a command of the script failed with exit code $rc"' EXIT
 
 if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${CUWAN_MUTATION_PRIVATE_CI:-}" != 1 ]; then
   refuse "not run in GitHub Actions unless CUWAN_MUTATION_PRIVATE_CI=1 (a private repository)"
@@ -59,36 +95,21 @@ limit=${MUTATION_LIMIT:-50}
 case $limit in
   *[!0-9]* | 0* | ?????*) refuse "MUTATION_LIMIT is a whole number of minutes from 1 to 9999" ;;
 esac
+case ${MUTATION_OUT:-mutants.tsv} in
+  *.tsv) ;;
+  *) refuse "MUTATION_OUT is a file name that ends in .tsv" ;;
+esac
 deadline=$(($(date +%s) + limit * 60))
 
 dir=${MUTATION_DIR:-$(mktemp -d)}
 mkdir -p "$dir" || refuse "cannot make the folder MUTATION_DIR"
 dir=$(cd "$dir" && pwd)
 out=${MUTATION_OUT:-$dir/mutants.tsv}
+if [ -e "$out" ] && git --literal-pathspecs -C "$(dirname -- "$out")" \
+  ls-files --error-unmatch -- "$(basename -- "$out")" >/dev/null 2>&1; then
+  refuse "MUTATION_OUT is a file that git tracks"
+fi
 (: >"$out") 2>/dev/null || refuse "cannot write the file MUTATION_OUT"
-
-summary=${GITHUB_STEP_SUMMARY:-/dev/null}
-say() {
-  echo "$*"
-  echo "- $*" >>"$summary"
-}
-warn() {
-  echo "::warning::$*"
-  echo "- warning: $*" >>"$summary"
-}
-
-finished=" "
-# stop CODE MESSAGE: end the run and name the files that have no result
-stop() {
-  code=$1
-  shift
-  echo "::error::$*"
-  echo "- error: $*" >>"$summary"
-  for f in $files; do
-    case $finished in *" $f "*) ;; *) say "$f: no result" ;; esac
-  done
-  exit "$code"
-}
 
 # limited LOG COMMAND...: run a command in the time that is left, with its
 # output in LOG
@@ -128,7 +149,7 @@ for pkg in $(for f in $files; do dirname "$f"; done | LC_ALL=C sort -u); do
   name=$(echo "$pkg" | tr / -)
   log=$out.$name.log
   json=$dir/$name.json
-  all=$dir/$name.tsv
+  all=$dir/$name.mutants # not .tsv, which MUTATION_OUT may be
   : >"$log"
   # a report left by an earlier run must not count for this one
   rm -f "$json"
@@ -173,11 +194,11 @@ for pkg in $(for f in $files; do dirname "$f"; done | LC_ALL=C sort -u); do
   for f in $files; do
     [ "$(dirname "$f")" = "$pkg" ] || continue
     awk -F '\t' -v OFS='\t' -v name="${f#"$pkg"/}" -v file="$f" \
-      '$1 == name { $1 = file; print }' "$all" >"$dir/file.tsv"
-    awk -F '\t' '$5 != "KILLED"' "$dir/file.tsv" >>"$out"
+      '$1 == name { $1 = file; print }' "$all" >"$dir/file.mutants"
+    awk -F '\t' '$5 != "KILLED"' "$dir/file.mutants" >>"$out"
     counts=$(awk -F '\t' '{ n[$5]++ } END {
       k = n["KILLED"]; l = n["LIVED"]; c = n["NOT COVERED"]; t = n["TIMED OUT"]; v = n["NOT VIABLE"]
-      printf "%d %d %d %d %d %d %d", NR, k, l, c, t, v, NR - k - l - c - t - v }' "$dir/file.tsv")
+      printf "%d %d %d %d %d %d %d", NR, k, l, c, t, v, NR - k - l - c - t - v }' "$dir/file.mutants")
     # shellcheck disable=SC2086 # seven numbers
     set -- $counts
     finished="$finished$f "
@@ -188,17 +209,25 @@ for pkg in $(for f in $files; do dirname "$f"; done | LC_ALL=C sort -u); do
     fi
     say "$f: $1 mutants: $2 killed, $3 lived, $4 not covered, $5 timed out, $6 not viable, $7 other"
     [ "$1" -eq $(($2 + $6)) ] || survivors=1
-    [ "$1" -ne "$6" ] || warn "$f: no mutant is viable, so the tests judged none"
+    if [ "$1" -eq "$6" ]; then
+      empty=1
+      say "$f: no mutant could be judged, none is viable, so this is not a pass"
+    fi
   done
 
   total=$(awk 'END { print NR }' "$all")
   # a mutant that is not covered or is skipped costs no test run
   ran=$(awk -F '\t' '$5 != "NOT COVERED" && $5 != "SKIPPED" { n++ } END { print n + 0 }' "$all")
   say "$pkg: $total mutants, $ran run; tests without a mutant $secs s, mutation run $took s, $workers workers"
-  if awk -v n="$ran" -v t="$secs" -v w="$workers" -v e="$took" 'BEGIN { exit !(e < n * t / w / 10) }'; then
+  short=$(awk -v n="$ran" -v t="$secs" -v w="$workers" -v e="$took" 'BEGIN { print (e < n * t / w / 10) }')
+  if [ "$short" = 1 ]; then
     warn "$pkg: the mutation run was too short for its mutants and test time; check the counts by hand"
   fi
 done
 
-[ "$survivors" -eq 0 ] || exit 3
-[ "$empty" -eq 0 ] || exit 7
+for f in $files; do
+  case $finished in *" $f "*) ;; *) stop 5 "the run skipped a file" ;; esac
+done
+[ "$survivors" -eq 0 ] || finish 3
+[ "$empty" -eq 0 ] || finish 7
+finish 0
