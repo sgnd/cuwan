@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# a new push to a pull request ends the run of the one before; every other
+# run (main, a tag, by hand) has a group of its own and always finishes
+concurrency:
+  group: budgets-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   budgets:
     name: Binary size and start time

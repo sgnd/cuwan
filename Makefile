@@ -5,7 +5,7 @@ LDFLAGS := -s -w -X github.com/sgnd/cuwan/internal/cli.Version=$(VERSION)
 # -p limits compile parallelism (modernc.org/sqlite is memory-heavy on first build)
 GOBUILD := CGO_ENABLED=0 go build -p 2 -trimpath -ldflags "$(LDFLAGS)"
 
-.PHONY: help build install test testnet lint security dist clean
+.PHONY: help build install test race testnet lint security dist clean
 
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
 
@@ -20,6 +20,9 @@ install: ## Install cuwan into $$GOPATH/bin
 
 test: ## Fast unit tests
 	CGO_ENABLED=0 go test -p 2 ./...
+
+race: ## Unit tests with the race detector (needs a C compiler)
+	CGO_ENABLED=1 go test -race -p 2 ./...
 
 testnet: ## Testnet round trips; each runs only with its keys set (see the test files)
 	CGO_ENABLED=0 go test -count=1 -run Testnet -v ./internal/exchangex/binance ./internal/exchangex/hyperliquid
