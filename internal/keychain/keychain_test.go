@@ -127,3 +127,23 @@ func TestMacItemTrustsNoApp(t *testing.T) {
 		t.Fatal("no item was added")
 	}
 }
+
+// A key store that refuses to save the key gets an error that names what
+// to do next, not the raw output of the key store tool.
+func TestSaveFailureNamesNextStep(t *testing.T) {
+	raw := "security: SecKeychainItemCreateFromContent (<default>): The authorization was canceled by the user. add-generic-password: returned -60006"
+	for goos, next := range map[string]string{"darwin": "choose Allow", "linux": "secret-tool"} {
+		f := &fake{fail: errors.New(raw)}
+		f.install(t)
+		_, err := key(goos, true)
+		if err == nil {
+			t.Fatalf("%s: no error", goos)
+		}
+		if strings.Contains(err.Error(), "SecKeychain") || strings.Contains(err.Error(), "-60006") {
+			t.Errorf("%s: the raw tool text is in the error: %v", goos, err)
+		}
+		if !strings.Contains(err.Error(), next) || !strings.Contains(err.Error(), "run the command again") {
+			t.Errorf("%s: %v does not name the next step", goos, err)
+		}
+	}
+}

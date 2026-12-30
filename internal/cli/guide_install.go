@@ -65,7 +65,7 @@ func cmdGuideInstall(args []string) int {
 			return out.Fail("guide.install", err, 1)
 		}
 		files = append(files, f)
-		lines = append(lines, f.Action+"  "+f.Path)
+		lines = append(lines, installLine(f, dry))
 		if f.Backup != "" {
 			lines = append(lines, "  old version kept as "+f.Backup)
 		}
@@ -75,6 +75,16 @@ func cmdGuideInstall(args []string) int {
 	}
 	out.Print(os.Stdout, "guide.install", map[string]any{"files": files, "dry_run": dry}, strings.Join(lines, "\n"))
 	return 0
+}
+
+// installLine is the text line for one file; a dry run says what it
+// would do, since it writes nothing.
+func installLine(f skillFile, dry bool) string {
+	verb := f.Action
+	if dry && verb != "unchanged" {
+		verb = "would " + strings.TrimSuffix(verb, "d")
+	}
+	return verb + "  " + f.Path
 }
 
 // installSkill writes the skill to path, keeping a different old copy as a

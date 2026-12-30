@@ -98,7 +98,7 @@ cd cuwan && make build
 ```bash
 cuwan doctor                              # check the store, the key store and each exchange's clock (after the first write)
 printf '%s' "$API_KEY:$API_SECRET" | cuwan secret set binance-main
-cuwan exchange add binance --venue binance --market usdm --secret binance-main --live
+cuwan exchange add binance --venue binance --market usdm --secret binance-main --testnet
 cuwan exchange test binance               # the key must not be able to withdraw
 cuwan bot add btc-grid --exchange binance --symbol BTCUSDT \
   --lower 90000 --upper 110000 --levels 10 --order-size 0.001 --leverage 3
@@ -107,6 +107,27 @@ cuwan run start btc-grid                  # asks you, then runs in the foregroun
 cuwan orders binance --symbol BTCUSDT     # the open orders, or "no open orders on BTCUSDT"
 cuwan bot add --help                      # any command with --help or -h prints its usage and runs nothing
 ```
+
+Start on the exchange's testnet, with a testnet key, as above. When the
+bot does what you expect there, add a second exchange with a live key and
+`--live` (real money), and a bot on it:
+
+```bash
+printf '%s' "$LIVE_KEY:$LIVE_SECRET" | cuwan secret set binance-live
+cuwan exchange add binance-live --venue binance --market usdm --secret binance-live --live
+cuwan exchange test binance-live
+```
+
+Cuwan keeps its store key in the macOS keychain or the Linux Secret
+Service, never in a file. On a Linux server or CI box without a Secret
+Service, `exchange list`, `bot list`, `secret list` and `audit` answer an
+empty list, and the first write fails with the next step to take, keeping
+nothing.
+
+When the output is not a terminal (a pipe, a script, an AI agent), every
+answer, errors too, is one JSON envelope on standard output, so a script
+reads one place and checks `ok`. At a terminal, errors go to standard
+error.
 
 On Binance, Cuwan signs each request with the venue's time, read on its
 first signed request. A request the venue refuses because its time is off (code -1021) is

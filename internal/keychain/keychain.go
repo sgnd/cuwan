@@ -54,9 +54,18 @@ func key(goos string, create bool) ([]byte, error) {
 		return nil, err
 	}
 	if err := put(hex.EncodeToString(nk)); err != nil {
-		return nil, fmt.Errorf("keychain: cannot save the store key (%v); cuwan does not fall back to a key file", err)
+		return nil, fmt.Errorf("keychain: cannot save the store key; nothing was written. %s Cuwan does not fall back to a key file", nextStep(goos))
 	}
 	return get() // read back what the key store holds
+}
+
+// nextStep says what a person does when the key store refused to save the
+// key. The tool's own text is left out: it names codes, not a step.
+func nextStep(goos string) string {
+	if goos == "darwin" {
+		return "Unlock the login keychain, run the command again and choose Allow when macOS asks."
+	}
+	return "Install secret-tool, start an unlocked Secret Service (such as GNOME Keyring or KeePassXC) and run the command again; without one, Cuwan reads an empty store and keeps nothing."
 }
 
 func tools(goos string) (get func() ([]byte, error), put func(string) error, err error) {

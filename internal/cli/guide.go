@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -17,13 +18,18 @@ import (
 
 const guideText = `Cuwan agent playbook
 
-1. Set CUWAN_AGENT=1: JSON out, no prompts, a missing yes is an error.
+1. Set CUWAN_AGENT=1: JSON out, no prompts, a missing yes is an error. When output
+   is not a terminal, every answer, errors too, is one JSON envelope on stdout:
+   read stdout and check ok. Errors go to stderr only at a terminal.
 2. cuwan schema lists every command; cuwan doctor checks the folder, the key store
-   and each exchange's clock.
+   and each exchange's clock (the key store once the store exists, after the first write).
+   With no key store (a Linux server or CI box without a Secret Service) the lists of
+   an empty store answer empty and the first write fails, keeping nothing.
 3. Secrets come from stdin only: printf '%s' "$KEY:$SECRET" | cuwan secret set NAME.
    Output shows [hidden] and [secret:NAME], never a value.
 4. Venues: binance (spot, usdm) live; hyperliquid (perp) on --testnet only.
-   cuwan exchange add NAME --venue binance --market usdm --secret NAME --testnet (or --live)
+   cuwan exchange add NAME --venue binance --market usdm --secret NAME --testnet
+   Start on --testnet; add a second exchange with --live (real money) later.
 5. Bots need a size: --order-size (base asset) or --quote-amount (quote asset).
    cuwan bot add NAME --exchange EX --symbol SYM --lower N --upper N --levels N --order-size N
    Range exits: --on-exit stop|pause|trail (pause is the default), --take-profit, --stop-loss.
@@ -47,6 +53,9 @@ func cmdGuide(args []string) int {
 }
 
 func cmdVersion(args []string) int {
+	if f, err := parse(args, nil, nil); err != nil || len(f.pos) > 0 {
+		return out.Fail("version", errors.New("usage: "+usage["version"]), 2)
+	}
 	out.Print(os.Stdout, "version", map[string]string{"version": Version, "go": runtime.Version()}, "cuwan "+Version)
 	return 0
 }
@@ -69,7 +78,7 @@ func cmdDoctor(args []string) int {
 	if err != nil {
 		return out.Fail("doctor", err, 1)
 	}
-	d := map[string]any{"home": dir, "store": "missing (made on the first write)", "key_store": "not checked"}
+	d := map[string]any{"home": dir, "store": "missing (made on the first write)", "key_store": "not checked yet: the store key is made on the first write; run cuwan doctor again after it"}
 	var clockLines []string
 	if store.Exists(dir) {
 		e, err := newEnv()

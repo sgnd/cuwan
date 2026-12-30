@@ -5,6 +5,44 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## Unreleased
+
+### Highlights
+
+- The lists of an empty store work without a key store, so a fresh install
+  or a CI box answers `exchange list`, `bot list`, `secret list` and
+  `audit` with an empty list.
+- `cuwan` gives each command a few words, and errors name the next step.
+
+### Fixed
+
+- `exchange list`, `bot list`, `secret list` and `audit` on an empty
+  Cuwan folder answer an empty list without making or reading the store
+  key.
+- A key store that refuses to save the key gives the next step to take
+  instead of the key store tool's own text.
+- `exchange add` with both `--live` and `--testnet` says "choose one of".
+- `cuwan doctor` on a fresh install says the key store is not checked yet
+  and when it will be.
+- `cuwan guide install --dry-run` at a terminal says "would create" and
+  "would update".
+- `cuwan bot edit` without a name prints the usage of `bot edit`.
+- `cuwan version` refuses unknown arguments and flags, as other commands
+  do, and exits 2.
+- A quoted two-word argument such as `cuwan "exchange list"` is an unknown
+  command.
+
+### Changed
+
+- `cuwan` (the command list) shows a few words per command, taken from the
+  agent skill; the skill explains `audit`.
+- The help, the guide and the README say that output that is not a
+  terminal gets every answer, errors too, as JSON on stdout, on purpose
+  for agents and scripts, and what a computer without a key store gets.
+- The README adds the exchange with `--testnet` first and `--live` as a
+  later step. The skill's example bot uses `--levels 10`, as the README
+  does; a test now compares them.
+
 ## v1.0.2 - 2026-12-30
 
 ### Highlights
