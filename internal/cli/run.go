@@ -410,14 +410,22 @@ func runStop(args []string) int {
 		if flatten && movedSinceStart(&l.rt, shown) {
 			return out.Fail("run.stop", flattenMoved(name), 1)
 		}
-		command := "cuwan run stop " + shellArg(name)
-		if flatten {
-			command += " --flatten"
+		// A plain stop of a bot that holds no position only lowers risk, so
+		// a person's script or an agent runs it without a question. A close
+		// at the market, and a stop that leaves a position unwatched, need a
+		// person's yes.
+		confirmed := false
+		if flatten || holdsPosition(&l.rt) {
+			command := "cuwan run stop " + shellArg(name)
+			if flatten {
+				command += " --flatten"
+			}
+			if err := confirm(command, stopQuestion(&l, shown, flatten), "Stop"); err != nil {
+				return out.Fail("run.stop", err, 1)
+			}
+			confirmed = true
 		}
-		if err := confirm(command, stopQuestion(&l, shown, flatten), "Stop"); err != nil {
-			return out.Fail("run.stop", err, 1)
-		}
-		return stop(e, name, flatten, shown)
+		return stop(e, name, flatten, confirmed, shown)
 	})
 }
 
@@ -427,8 +435,27 @@ func flattenMoved(name string) error {
 	return fmt.Errorf("bot %s: %w; --flatten would close on another account, so nothing was cancelled or closed; run `cuwan run stop %s` without --flatten and close the position on the exchange", name, errMoved, name)
 }
 
+// errUnwatched says what a plain stop of a bot that holds a position leaves.
+const errUnwatched = "the position stays open on the exchange and Cuwan no longer runs the preventive close"
+
+// holdsPosition reports whether the run may hold a position, from the fills
+// the run recorded: the same net that the preventive close and --flatten
+// use. An order whose fill is not known yet (pending or unknown), or a net
+// that is not a finite number, counts as a position.
+func holdsPosition(rt *store.Runtime) bool {
+	for _, o := range rt.Orders {
+		if o.Status == live.StatusPending || o.Status == live.StatusUnknown {
+			return true
+		}
+	}
+	net := live.NetSize(rt)
+	return math.IsNaN(net) || math.IsInf(net, 0) || math.Abs(net) >= live.Eps
+}
+
 // stop ends a bot's run with the terms the person saw in the question.
-func stop(e *env, name string, flatten bool, shown terms) int {
+// confirmed says a person said yes; without it a stop that finds a position
+// under the lock stops there.
+func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 	ctx := context.Background()
 	lock, err := takeOver(e.dir, name)
 	if err != nil {
@@ -449,6 +476,12 @@ func stop(e *env, name string, flatten bool, shown terms) int {
 	}
 	if flatten && movedSinceStart(&rt, shown) {
 		return out.Fail("run.stop", flattenMoved(name), 1)
+	}
+	if !confirmed && holdsPosition(&rt) {
+		// The loop filled an order after the first look; its halt, if it
+		// ran, cancelled the bot's orders. Leaving the position unwatched
+		// needs a person.
+		return out.Fail("run.stop", fmt.Errorf("NEEDS_PERSON: bot %s now holds a position, and after a stop %s; a person runs `cuwan run stop %s`, or `cuwan run stop %s --flatten` to close it first", name, errUnwatched, shellArg(name), shellArg(name)), 1)
 	}
 	drv, err := e.open(l.x, l.secret)
 	if err != nil {
@@ -486,6 +519,11 @@ func stop(e *env, name string, flatten bool, shown terms) int {
 	}
 	res := map[string]any{"name": name, "flatten": flatten, "net": live.NetSize(&rt)}
 	text := "stopped " + name
+	if !flatten && movedSinceStart(&rt, shown) {
+		// The question of a confirmed stop showed this; a plain stop says it here.
+		res["warning"] = errMoved.Error() + "; cuwan cancelled with the key now stored, so check the exchange by hand"
+		text += "; WARNING: " + res["warning"].(string)
+	}
 	if note := live.SoldNote(&bot, &rt); flatten && note != "" {
 		res["note"] = note
 		text += "; " + note

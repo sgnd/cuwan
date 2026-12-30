@@ -5,6 +5,21 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
+## Unreleased
+
+### Changed
+
+- `cuwan run stop NAME` without `--flatten` no longer asks a person when
+  the bot holds no position. It cancels the bot's own orders and marks it
+  stopped, also for an agent (`CUWAN_AGENT=1`) and for output that is not
+  a terminal, so a script or a schedule can stop such a bot. When the run
+  started with other settings or another key, the answer carries the
+  warning the question used to show.
+- A plain stop of a bot that holds a position, or an order whose fill is
+  not known yet, still asks, and its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
+  `run stop --flatten`, a live `run start`, `bot rm`, `secret rm` and
+  `secret set` of a key in use still ask.
+
 ## v1.0.3 - 2026-12-30
 
 ### Highlights

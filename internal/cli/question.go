@@ -264,10 +264,14 @@ func stopQuestion(l *loaded, t terms, flatten bool) string {
 	if flatten {
 		head = fmt.Sprintf("%s: stop bot %q, cancel its %s and close its position at the market price?", t.mode(), t.Bot, countOrders(len(liveOrders(&l.rt))))
 	}
-	if movedSinceStart(&l.rt, t) {
-		return t.ask(head, "WARNING: "+errMoved.Error()+"; cuwan cancels with the key now stored, so check the exchange by hand")
+	var more []string
+	if !flatten {
+		more = append(more, "WARNING: the bot holds a position: "+errUnwatched+"; run it with --flatten to close the position first")
 	}
-	return t.ask(head)
+	if movedSinceStart(&l.rt, t) {
+		more = append(more, "WARNING: "+errMoved.Error()+"; cuwan cancels with the key now stored, so check the exchange by hand")
+	}
+	return t.ask(head, more...)
 }
 
 // errMoved means a run's bot or account is not the one it started with.

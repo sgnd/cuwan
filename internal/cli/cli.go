@@ -1,6 +1,8 @@
 // Package cli wires cuwan's commands.
-//   - a person gives the yes for a live run, a stop or a removal: in a
-//     window on macOS, typed at the terminal on Linux
+//   - a person gives the yes for a live run, a stop with --flatten, a stop
+//     of a bot that holds a position, or a removal: in a window on macOS,
+//     typed at the terminal on Linux; a plain stop of a bot that holds no
+//     position asks no one
 //   - an AI agent or a script is never prompted; a missing yes is an error
 package cli
 
@@ -183,7 +185,8 @@ fails, keeping nothing. AI agents set CUWAN_AGENT=1 for JSON and no
 prompts. When output is not a terminal (a pipe, a script, an agent), every
 answer, errors too, is one JSON envelope on stdout; at a terminal errors go
 to stderr. A live start, a stop and a removal ask a person every time: in a
-window on macOS, at the terminal on Linux.
+window on macOS, at the terminal on Linux. A plain stop of a bot that holds
+no position asks no one: it only cancels orders.
 
 Commands:
 `)
@@ -362,7 +365,8 @@ func needOne(f *flags, usage string) (string, error) {
 	return f.pos[0], nil
 }
 
-// confirm gets a person's yes for a live run, a stop or a removal. yes
+// confirm gets a person's yes for a live run, a stop or a removal. A plain
+// stop of a bot that holds no position asks no one. yes
 // labels the button that allows. There is no flag that skips the question.
 //
 // A terminal cannot tell a person from an AI agent that drives one, so on
