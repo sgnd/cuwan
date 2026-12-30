@@ -23,6 +23,7 @@ import (
 	"github.com/sgnd/cuwan/internal/keychain"
 	"github.com/sgnd/cuwan/internal/out"
 	"github.com/sgnd/cuwan/internal/store"
+	"github.com/sgnd/cuwan/skills"
 )
 
 // Version is set at build time with -ldflags -X.
@@ -108,6 +109,9 @@ func run(args []string) int {
 	if args[0] == "-v" || args[0] == "--version" {
 		args[0] = "version"
 	}
+	if strings.ContainsAny(args[0], " \t\n") { // one quoted argument is not two words
+		return out.Fail(args[0], fmt.Errorf("unknown command %q", args[0]), 2, "run `cuwan` for the command list")
+	}
 	key, rest := args[0], args[1:]
 	if len(args) > 1 {
 		if _, ok := table[args[0]+" "+args[1]]; ok {
@@ -164,21 +168,57 @@ func groupVerbs(noun string) []string {
 	return verbs
 }
 
-func printHelp() {
-	fmt.Println(`cuwan: grid bots on your own machine, for people and AI agents
+func printHelp() { fmt.Print(helpText()) }
+
+// helpText is what `cuwan` prints: each command with the first words of
+// its line in the skill, which ships inside the binary.
+func helpText() string {
+	var b strings.Builder
+	b.WriteString(`cuwan: grid bots on your own machine, for people and AI agents
 
 State lives in ~/.cuwan (CUWAN_HOME), sealed with a key in the system key
-store. AI agents set CUWAN_AGENT=1 for JSON and no prompts. A live start,
-a stop and a removal ask a person every time: in a window on macOS, at the
-terminal on Linux.
+store. With no key store (a Linux server or CI box without a Secret
+Service), the lists of an empty store answer empty, and the first write
+fails, keeping nothing. AI agents set CUWAN_AGENT=1 for JSON and no
+prompts. When output is not a terminal (a pipe, a script, an agent), every
+answer, errors too, is one JSON envelope on stdout; at a terminal errors go
+to stderr. A live start, a stop and a removal ask a person every time: in a
+window on macOS, at the terminal on Linux.
 
-Commands:`)
+Commands:
+`)
+	s := summaries()
 	for _, c := range Commands() {
-		fmt.Println("  cuwan " + c)
+		fmt.Fprintf(&b, "  cuwan %-15s %s\n", c, s[c])
 	}
-	fmt.Println(`
+	b.WriteString(`
 Venues: Binance (spot, USD-M) live; Hyperliquid perps on testnet only.
-Guards: 20x leverage cap and a preventive close before liquidation, always on.`)
+Guards: 20x leverage cap and a preventive close before liquidation, always on.
+`)
+	return b.String()
+}
+
+// summaries maps each command to the first clause of its line in the
+// skill's "## Commands" section: up to the first "; " or " (".
+func summaries() map[string]string {
+	m := map[string]string{}
+	_, sec, _ := strings.Cut(skills.Cuwan, "\n## Commands\n")
+	sec, _, _ = strings.Cut(sec, "\n## ")
+	for _, line := range strings.Split(sec, "\n") {
+		rest, ok := strings.CutPrefix(line, "- `cuwan ")
+		if !ok {
+			continue
+		}
+		name, text, ok := strings.Cut(rest, "`: ")
+		if !ok {
+			continue
+		}
+		for _, stop := range []string{"; ", " (", ", also "} {
+			text, _, _ = strings.Cut(text, stop)
+		}
+		m[name] = text
+	}
+	return m
 }
 
 // env is an opened store in the cuwan folder.
@@ -204,7 +244,11 @@ func newEnv() (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := masterKey(!store.Exists(dir))
+	missing, err := store.Missing(dir)
+	if err != nil {
+		return nil, err
+	}
+	key, err := masterKey(missing)
 	if err != nil {
 		return nil, err
 	}
@@ -227,6 +271,30 @@ func (e *env) audit(command string, fields map[string]any) error {
 // appendAudit adds one entry to the audit log. Tests replace it to make a
 // write fail at a chosen command.
 var appendAudit = func(s *store.State, rec map[string]any) error { return s.Append(rec) }
+
+// withState runs a read on the state. An empty cuwan folder answers with
+// an empty state, without reading or making the store key, so the lists
+// work where no key store does.
+func withState(cmd string, fn func(s *store.State) int) int {
+	dir, err := home()
+	if err != nil {
+		return out.Fail(cmd, err, 1)
+	}
+	missing, err := store.Missing(dir)
+	if err != nil {
+		return out.Fail(cmd, err, 1)
+	}
+	if missing {
+		return fn(&store.State{})
+	}
+	return withEnv(cmd, func(e *env) int {
+		var st *store.State
+		if err := e.st.View(func(s *store.State) error { st = s; return nil }); err != nil {
+			return out.Fail(cmd, err, 1)
+		}
+		return fn(st) // outside the lock: printing may wait on the reader
+	})
+}
 
 // withEnv opens the store or fails the command.
 func withEnv(cmd string, fn func(e *env) int) int {

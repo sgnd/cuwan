@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -134,6 +135,20 @@ func Open(dir string, master []byte) (*Store, error) {
 func Exists(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, fileName))
 	return err == nil
+}
+
+// Missing reports whether the store file does not exist. Any other error
+// from looking (a folder that cannot be searched, a disk error) is returned,
+// so a caller never takes a store it cannot see for an empty one.
+func Missing(dir string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dir, fileName))
+	if err == nil {
+		return false, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
 }
 
 // View reads the state.

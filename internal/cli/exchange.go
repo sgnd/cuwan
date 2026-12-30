@@ -31,7 +31,10 @@ func exchangeAdd(args []string) int {
 	if err == nil {
 		err = plainName("--secret", f.vals["secret"])
 	}
-	if err == nil && f.set["live"] == f.set["testnet"] {
+	if err == nil && f.set["live"] && f.set["testnet"] {
+		err = errors.New("choose one of --live (real money) or --testnet")
+	}
+	if err == nil && !f.set["live"] && !f.set["testnet"] {
 		err = errors.New("say where it trades: --live (real money) or --testnet")
 	}
 	if err != nil {
@@ -86,14 +89,11 @@ func contains(xs []string, x string) bool {
 }
 
 func exchangeList(args []string) int {
-	return withEnv("exchange.list", func(e *env) int {
+	return withState("exchange.list", func(s *store.State) int {
 		list := []store.Exchange{}
-		_ = e.st.View(func(s *store.State) error {
-			for _, x := range s.Exchanges {
-				list = append(list, x)
-			}
-			return nil
-		})
+		for _, x := range s.Exchanges {
+			list = append(list, x)
+		}
 		sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 		var lines []string
 		for _, x := range list {

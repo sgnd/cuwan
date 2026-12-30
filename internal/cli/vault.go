@@ -116,15 +116,10 @@ func isTerminal() bool {
 }
 
 func secretList(args []string) int {
-	return withEnv("secret.list", func(e *env) int {
+	return withState("secret.list", func(s *store.State) int {
 		names := []string{}
-		if err := e.st.View(func(s *store.State) error {
-			for n := range s.Secrets {
-				names = append(names, n)
-			}
-			return nil
-		}); err != nil {
-			return out.Fail("secret.list", err, 1)
+		for n := range s.Secrets {
+			names = append(names, n)
 		}
 		sort.Strings(names)
 		out.Print(os.Stdout, "secret.list", names, strings.Join(names, "\n"))

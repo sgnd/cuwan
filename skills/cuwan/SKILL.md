@@ -17,7 +17,14 @@ cuwan bot add --help   # any command: its usage line, nothing runs
 
 With `CUWAN_AGENT=1` Cuwan emits JSON, never asks, and the audit log marks
 the command as an agent's. Output that is not a terminal is JSON too, but
-is not marked.
+is not marked. This is on purpose, for agents and scripts: then every
+answer, errors too, is one JSON envelope on stdout, so read stdout and
+check `ok`. At a terminal, errors go to stderr.
+
+Cuwan keeps its store key in the macOS keychain or the Linux Secret
+Service, never in a file. Without one (a Linux server or CI box with no
+Secret Service) `exchange list`, `bot list`, `secret list` and `audit`
+answer an empty list, and the first write fails, keeping nothing.
 
 ## Secrets
 
@@ -31,7 +38,7 @@ printf '%s' "$API_KEY:$API_SECRET" | cuwan secret set binance-main
 ```bash
 cuwan exchange add binance --venue binance --market usdm --secret binance-main --testnet
 cuwan exchange test binance               # can trade, cannot withdraw
-cuwan bot add btc-grid --exchange binance --symbol BTCUSDT --lower 90000 --upper 110000 --levels 11 --order-size 0.001 --leverage 3
+cuwan bot add btc-grid --exchange binance --symbol BTCUSDT --lower 90000 --upper 110000 --levels 10 --order-size 0.001 --leverage 3
 cuwan run start btc-grid --dry-run        # always allowed; sends nothing
 ```
 
@@ -52,7 +59,7 @@ cuwan run stop btc-grid --flatten         # the person runs it; closes the bot's
 
 ## Commands
 
-- `cuwan audit`: the local audit log, checked as it is read
+- `cuwan audit`: the log of every change Cuwan made here, newest last; each entry is chained to the one before, so an edited log is refused when read
 - `cuwan balance`: balances on a venue account
 - `cuwan bot add`: add a grid bot; it needs `--order-size` or `--quote-amount`, and on a futures exchange `--leverage`, a whole number from 1 to 20 (range exits: `--on-exit stop|pause|trail`, `--take-profit`, `--stop-loss`)
 - `cuwan bot edit`: change a stopped bot

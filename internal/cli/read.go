@@ -100,11 +100,8 @@ func cmdAudit(args []string) int {
 			return out.Fail("audit", fmt.Errorf("--limit must be 0 or more (0 is all)"), 2)
 		}
 	}
-	return withEnv("audit", func(e *env) int {
-		var entries []store.Entry
-		if err := e.st.View(func(s *store.State) error { entries = s.Audit; return nil }); err != nil {
-			return out.Fail("audit", err, 1)
-		}
+	return withState("audit", func(s *store.State) int {
+		entries := s.Audit
 		if limit > 0 && len(entries) > limit {
 			entries = entries[len(entries)-limit:]
 		}

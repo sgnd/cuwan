@@ -141,3 +141,20 @@ func TestReleaseWorkflowReadsTagHeading(t *testing.T) {
 		}
 	}
 }
+
+var levelsFlag = regexp.MustCompile(`--levels (\d+)`)
+
+// The skill's example bot and the README's are the same bot, so they use
+// the same number of levels.
+func TestSkillAndReadmeUseTheSameLevels(t *testing.T) {
+	skill := levelsFlag.FindAllStringSubmatch(repoFile(t, "skills", "cuwan", "SKILL.md"), -1)
+	readme := levelsFlag.FindAllStringSubmatch(repoFile(t, "README.md"), -1)
+	if len(skill) == 0 || len(readme) == 0 {
+		t.Fatal("no --levels example in the skill or the README")
+	}
+	for _, m := range append(skill, readme...) {
+		if m[1] != readme[0][1] {
+			t.Errorf("--levels %s, want %s everywhere", m[1], readme[0][1])
+		}
+	}
+}

@@ -89,7 +89,7 @@ func botEdit(args []string) int { return botSave("bot.edit", args, false) }
 func botSave(cmd string, args []string, create bool) int {
 	f, err := parse(args, botFlags, nil)
 	if err == nil {
-		_, err = needOne(f, botUsage)
+		_, err = needOne(f, usage[strings.Replace(cmd, ".", " ", 1)])
 	}
 	if err == nil && create {
 		err = plainName("bot name", f.pos[0]) // an existing bot keeps its name, also one stored by cuwan 1.0.0
@@ -152,14 +152,11 @@ func botSave(cmd string, args []string, create bool) int {
 }
 
 func botList(args []string) int {
-	return withEnv("bot.list", func(e *env) int {
+	return withState("bot.list", func(s *store.State) int {
 		list := []store.Bot{}
-		_ = e.st.View(func(s *store.State) error {
-			for _, b := range s.Bots {
-				list = append(list, b)
-			}
-			return nil
-		})
+		for _, b := range s.Bots {
+			list = append(list, b)
+		}
 		sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 		var lines []string
 		for _, b := range list {
