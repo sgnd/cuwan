@@ -12,8 +12,17 @@ its highlights; the sections below them give the details. Versions follow
 - A script or a schedule can stop a bot that holds no position, with no
   question. A bot that holds a position still asks a person, and the
   question says the preventive close stops.
-- Every release is now checked end to end over the built binary, against
-  size and start-time limits, and by installing it and rolling back.
+- Every release is now checked end to end over the built binary before it
+  is published, and installed and rolled back after. Size and start-time
+  limits are checked on every pull request and push to main.
+
+### Added
+
+- Tests and checks, not part of the program: an end-to-end test of the
+  built binary against a stub exchange with output goldens, size and
+  start-time limits, a release check that installs the release, rolls
+  back to the one before and forward again, and a secret scan of each
+  pull request's commits.
 
 ### Changed
 
@@ -29,14 +38,9 @@ its highlights; the sections below them give the details. Versions follow
   yet, or a read that fails, asks too. Its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
   `run stop --flatten`, a live `run start`, `bot rm`, `secret rm` and
   `secret set` of a key in use still ask.
-
-### Added
-
-- Tests and checks, not part of the program: an end-to-end test of the
-  built binary against a stub exchange with output goldens, size and
-  start-time limits, a release check that installs the release, rolls
-  back to the one before and forward again, and a secret scan of each
-  pull request's commits.
+- If an order fills after a plain stop has started, the stop answers
+  NEEDS_PERSON; the bot is then halted and its position stays unwatched
+  until a person runs `run stop --flatten` or closes it on the exchange.
 
 ### Rollback
 
