@@ -1,0 +1,68 @@
+# Kind 9 release and operations: called by release.yml after it publishes
+# a release (a release made with github.token starts no workflow by itself),
+# and by hand. It installs the release
+# with install.sh, check its signature and checksum, roll back to the
+# release before and open the new store with the old version
+# (scripts/ci/release-check.sh). GitHub only: no exchange, never --live.
+name: Release check
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release to check (vX.Y.Z)
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to check (vX.Y.Z); empty means the latest
+        required: false
+
+permissions:
+  contents: read
+  attestations: read # gh attestation verify
+
+jobs:
+  release-check:
+    name: Install, roll back, open the store
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      INPUT_TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Pick the release and the one before
+        id: tags
+        run: |
+          tags=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 50 --json tagName -q '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV)
+          new=${INPUT_TAG:-$(echo "$tags" | head -1)}
+          [[ "$new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must be vX.Y.Z"; exit 1; }
+          old=$(echo "$tags" | awk -v n="$new" 'f { print; exit } $0 == n { f = 1 }')
+          [ -n "$old" ] || { echo "::error::no release before $new"; exit 1; }
+          echo "new=$new" >>"$GITHUB_OUTPUT"
+          echo "old=$old" >>"$GITHUB_OUTPUT"
+          echo "check $new, roll back to $old"
+      # the check script from main; install.sh and its KEYS line come from
+      # the release's own tag (the script reads them with git show)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          fetch-depth: 0
+      - name: Install the key store tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q gnome-keyring libsecret-tools dbus-x11
+      - name: Check the build provenance
+        env:
+          NEW: ${{ steps.tags.outputs.new }}
+        run: |
+          d=$(mktemp -d)
+          gh release download "$NEW" -R "$GITHUB_REPOSITORY" -p cuwan_linux_amd64.tar.gz -D "$d"
+          gh attestation verify "$d/cuwan_linux_amd64.tar.gz" --repo "$GITHUB_REPOSITORY"
+      # a D-Bus session for this job only; the script starts an unlocked
+      # Secret Service in it with a throwaway password
+      - name: Install, roll back and open the store
+        env:
+          NEW: ${{ steps.tags.outputs.new }}
+          OLD: ${{ steps.tags.outputs.old }}
+        run: dbus-run-session -- sh scripts/ci/release-check.sh "$NEW" "$OLD"
