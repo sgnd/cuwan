@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"math"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -247,7 +250,9 @@ func TestPlainStopKeepsAFillOfTheHalt(t *testing.T) {
 
 // With no loop running, as after a crash, the stop itself cancels the
 // orders, and one can fill right before its cancel. The stop then ends with
-// the bot halted, not stopped, so a person can still close the position.
+// the bot halted, not stopped, so a person can still close the position. The
+// halt keeps what the run knows of itself, stands in the audit log and
+// alerts.
 func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
 	fx := &fakeEx{perms: permsTrade, book: true}
 	startedRun(t, fx)
@@ -256,7 +261,17 @@ func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
 			fx.done, fx.held = cid, fx.orders[cid].Qty // the venue holds what it filled
 		}
 	}
+	before := savedRuntime(t).Meta
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
 	code, e, asked := asAgent(t, "run", "stop", "g")
+	os.Stderr = stderr
+	_ = w.Close()
+	said, _ := io.ReadAll(r)
 	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: bot g now holds a position") {
 		t.Fatalf("%d asked=%v %+v", code, asked, e)
 	}
@@ -264,12 +279,75 @@ func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
 	if rt.Status != "halted" || rt.Meta["halt_reason"] == "" || live.NetSize(&rt) == 0 {
 		t.Errorf("status %q, reason %q, net %v", rt.Status, rt.Meta["halt_reason"], live.NetSize(&rt))
 	}
+	for _, key := range []string{"run_id", "plan"} {
+		if before[key] == "" || rt.Meta[key] != before[key] {
+			t.Errorf("%s is %q after the halt, was %q", key, rt.Meta[key], before[key])
+		}
+	}
+	if !strings.Contains(string(said), "ALERT [g]: HALTED: "+rt.Meta["halt_reason"]) || !strings.Contains(string(said), "holds a position") {
+		t.Errorf("the alert says %q", said)
+	}
+	if got := haltReasons(t); len(got) != 1 || got[0] != rt.Meta["halt_reason"] {
+		t.Errorf("halts in the audit log: %q, want one with the reason %q", got, rt.Meta["halt_reason"])
+	}
 	asPerson(t, "y")
 	if code, e := call(t, "run", "stop", "g", "--flatten"); code != 0 {
 		t.Fatalf("the close after it: %d %+v", code, e)
 	}
 	if rt := savedRuntime(t); fx.closes == 0 || rt.Status != "stopped" {
 		t.Errorf("closes %d, status %q", fx.closes, rt.Status)
+	}
+}
+
+// haltReasons are the reasons of bot g's halts in the audit log.
+func haltReasons(t *testing.T) []string {
+	t.Helper()
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	if err := e.st.View(func(s *store.State) error {
+		for _, entry := range s.Audit {
+			var rec struct{ Command, Bot, Reason string }
+			if err := json.Unmarshal(entry.Data, &rec); err != nil {
+				return err
+			}
+			if rec.Command == "run.halt" && rec.Bot == "g" {
+				reasons = append(reasons, rec.Reason)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return reasons
+}
+
+// A `run stop --flatten` that leaves an order on the exchange is a failure
+// also when it closed the position: it exits with an error that names the
+// order, alerts, and does not mark the bot stopped.
+func TestFlattenStopFailsWhenAnOrderIsLeft(t *testing.T) {
+	fx := startedWithPosition(t)
+	fx.refuse = lastOrder(t)
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, msg, alert := stopOutput(t, e, true)
+	if code != 1 {
+		t.Errorf("exit code %d, want 1", code)
+	}
+	for _, say := range []string{"flatten: ", fx.refuse, "not marked stopped", "check your position and balance"} {
+		if !strings.Contains(msg, say) {
+			t.Errorf("the error %q does not say %q", msg, say)
+		}
+	}
+	if !strings.Contains(alert, "flatten failed: ") || !strings.Contains(alert, fx.refuse) {
+		t.Errorf("the alert says %q", alert)
+	}
+	if rt := savedRuntime(t); fx.closes != 1 || rt.Status != "running" || live.NetSize(&rt) != 0 {
+		t.Errorf("closes %d, status %q, net %v; want one close and a bot still running", fx.closes, rt.Status, live.NetSize(&rt))
 	}
 }
 

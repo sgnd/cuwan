@@ -5,16 +5,20 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## v1.1.0 - 2026-12-30
+## v1.1.0 - 2026-12-31
+
+If you run a bot live, update. After a stop or an automatic close on an
+earlier version, check your position and balance on the exchange.
 
 ### Highlights
 
+- Stops and closes hold up when the exchange answers late: Cuwan counts a
+  fill right before a cancel, and never sends the same close twice.
+- When Cuwan cannot tell how an order ended, it says so, exits non-zero
+  and asks you to check your position and balance on the exchange.
 - A script or a schedule can stop a bot that holds no position, with no
   question. A bot that holds a position still asks a person, and the
   question says the preventive close stops.
-- Every release is now checked end to end over the built binary before it
-  is published, and installed and rolled back after. Size and start-time
-  limits are checked on every pull request and push to main.
 
 ### Added
 
