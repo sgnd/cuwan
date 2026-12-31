@@ -46,6 +46,9 @@ earlier version, check your position and balance on the exchange.
   cancel or a save failed too. The position stays unwatched until a person runs
   `run stop --flatten` or closes it on the exchange.
 
+- `run status` as JSON marks an order the exchange refused with
+  `"refused": true`.
+
 ### Fixed
 
 - Cuwan could, in rare cases, send a closing order more than once; on spot
@@ -59,8 +62,8 @@ earlier version, check your position and balance on the exchange.
 - When the exchange does not find an order of the bot, the bot can still
   stop, but the command names the order, says that its state is not known
   and exits non-zero. A bot that keeps running alerts once for it.
-- A bot on `--on-exit pause` or `trail` whose order still shows open after
-  its cancel tries again, and halts after six failed steps in a row.
+- A bot on `--on-exit pause` or `trail` that gets no clear answer about an
+  order tries again, and halts after six failed steps in a row.
 - On futures, an order that does not cancel no longer keeps the protective
   close from being sent for the size Cuwan knows of.
 

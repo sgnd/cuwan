@@ -247,6 +247,7 @@ func Reconcile(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *s
 // a copy that is behind its book, so a fill that is recorded never shrinks
 // and a filled order stays filled.
 func apply(o *store.Order, got exchangex.Order) {
+	o.Refused = false // the venue has it, whatever it said before
 	if got.ID != "" {
 		o.ExchangeID = got.ID
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -501,6 +502,9 @@ func filledOnVenue(e *env, l *loaded) bool {
 	return false
 }
 
+// stopChanged is what a stop did when the bot changed after the question.
+const stopChanged = "this stop cancelled and closed nothing itself (a live loop of the bot, if one ran, halted and cancelled its orders)"
+
 // stop ends a bot's run with the terms the person saw in the question.
 // confirmed says a person said yes; without it a stop that finds a position
 // under the lock stops there. gone are the orders already recorded as not
@@ -517,8 +521,8 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms, gone map[st
 	// What this stop sends goes out with the key read now, under the bot's
 	// lock: it must be the one the question showed.
 	l, err := e.load(name)
-	if err != nil || l.terms().sum() != shown.sum() {
-		return out.Fail("run.stop", changed(name, "this stop cancelled and closed nothing itself (a live loop of the bot, if one ran, halted and cancelled its orders)"), 1)
+	if err != nil {
+		return out.Fail("run.stop", changed(name, stopChanged), 1)
 	}
 	bot, rt := l.bot, l.rt
 	// fail ends the stop with err, and names the orders the exchange did not
@@ -528,6 +532,9 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms, gone map[st
 			err = fmt.Errorf("%w; %s", err, lost)
 		}
 		return out.Fail("run.stop", err, 1)
+	}
+	if l.terms().sum() != shown.sum() {
+		return fail(changed(name, stopChanged))
 	}
 	if !l.running() {
 		if lostOrders(&rt, gone) != "" {
@@ -613,12 +620,22 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms, gone map[st
 	return 0
 }
 
-// sentClose returns the client order ID of a close the exchange took and
-// whose end is not known, or "".
-func sentClose(rt *store.Runtime) string {
+// sentClose returns the client order ID of a close that was sent and whose
+// end is not known, or "". A pending close without an exchange ID was sent
+// when an earlier stop recorded it (onBook) and the exchange did not refuse
+// it; one of this stop was never sent, as its record could not be saved.
+func sentClose(rt *store.Runtime, onBook []string) string {
 	for _, o := range rt.Orders {
-		if o.Close && o.ExchangeID != "" && (o.Status == live.StatusOpen || o.Status == live.StatusUnknown) {
+		if !o.Close || o.Refused {
+			continue
+		}
+		switch o.Status {
+		case live.StatusOpen, live.StatusUnknown:
 			return o.ClientOID
+		case live.StatusPending:
+			if o.ExchangeID != "" || slices.Contains(onBook, o.ClientOID) {
+				return o.ClientOID
+			}
 		}
 	}
 	return ""
@@ -721,7 +738,7 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 	}
 	if note := live.SoldNote(bot, rt); flatten && note != "" {
 		parts = append(parts, note) // spot, sold more than it bought: nothing to close, cuwan never buys back
-	} else if id := sentClose(rt); flatten && id != "" {
+	} else if id := sentClose(rt, onBook); flatten && id != "" {
 		parts = append(parts, "the close "+id+" was sent and its end is not known, so check your position and balance on the exchange before you close anything by hand")
 	} else if net := live.NetSize(rt); flatten && math.Abs(net) >= live.Eps {
 		parts = append(parts, fmt.Sprintf("the bot's own position of %g is not closed: cuwan records a close order before it sends it, so close it on the exchange", net))

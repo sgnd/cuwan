@@ -901,7 +901,7 @@ func TestRefusedOrderThatTheVenueFindsCounts(t *testing.T) {
 	if err := CancelAll(context.Background(), gridBot, b, rt, save); err != nil {
 		t.Fatal(err)
 	}
-	if o.Status != StatusFilled || NetSize(rt) != o.Qty {
+	if o.Status != StatusFilled || o.Refused || NetSize(rt) != o.Qty {
 		t.Errorf("recorded %+v, net %g", *o, NetSize(rt))
 	}
 }

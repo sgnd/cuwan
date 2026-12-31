@@ -440,11 +440,6 @@ func TestStopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
 func TestStopNamesAnOrderTheLoopNoLongerFinds(t *testing.T) {
 	fx := &fakeEx{perms: permsTrade}
 	_, sig, done := liveLoop(t, fx)
-	e, err := newEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	gone := notFound(&store.Runtime{Orders: savedRuntime(t).Orders})
 	cid := lastOrder(t)
 	prev, prevWait := signalLoop, stopWait
 	stopWait = 3 * time.Second
@@ -465,14 +460,18 @@ func TestStopNamesAnOrderTheLoopNoLongerFinds(t *testing.T) {
 	}
 	stdout := os.Stdout
 	os.Stdout = w
-	code := stop(e, "g", false, true, shownTerms(t, e), gone)
+	code := runStop([]string{"g"}) // its baseline is from before the loop's halt
 	os.Stdout = stdout
 	_ = w.Close()
-	said, _ := io.ReadAll(r)
+	said, _ := io.ReadAll(r) // the loop runs in this process, so its answer comes first
 	if code == 0 {
 		t.Error("exit code 0")
 	}
-	saysNotFound(t, string(said), cid)
+	_, answer, found := strings.Cut(string(said), `"command":"run.stop"`)
+	if !found {
+		t.Fatalf("no answer of the stop: %q", said)
+	}
+	saysNotFound(t, answer, cid)
 }
 
 // An order the venue refused never existed, so no answer calls its state
@@ -501,9 +500,11 @@ func TestSentClose(t *testing.T) {
 		"unknown":    {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusUnknown}, "c"},
 		"filled":     {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusFilled}, ""},
 		"not sent":   {store.Order{ClientOID: "c", Close: true, Status: live.StatusPending}, ""},
+		"no answer":  {store.Order{ClientOID: "earlier", Close: true, Status: live.StatusPending}, "earlier"},
+		"refused":    {store.Order{ClientOID: "earlier", Close: true, Status: live.StatusPending, Refused: true}, ""},
 		"grid order": {store.Order{ClientOID: "c", ExchangeID: "7", Status: live.StatusOpen}, ""},
 	} {
-		if got := sentClose(&store.Runtime{Orders: []store.Order{c.o}}); got != c.want {
+		if got := sentClose(&store.Runtime{Orders: []store.Order{c.o}}, []string{"earlier"}); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
