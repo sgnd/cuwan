@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -72,6 +73,7 @@ esac
 `
 	fakeGremlins = `#!/bin/sh
 echo "gremlins $*" >>"$FAKE/calls"
+echo "gremlins memory $(ulimit -v)" >>"$FAKE/calls"
 echo "TOOL-LOG LIVED at guard.go:4302:6"
 [ -z "${FAKE_SAYS:-}" ] || echo "$FAKE_SAYS"
 report=$FAKE/report
@@ -241,6 +243,10 @@ func TestMutationCountsOnlyTheFilesNamed(t *testing.T) {
 	}
 	if !strings.Contains(r.calls, `--exclude-files ^(exits\.go)$ ./internal/live`) {
 		t.Errorf("gremlins was not told to leave out exits.go:\n%s", r.calls)
+	}
+	// A mutant that fills the memory must fail alone, not end the run.
+	if runtime.GOOS == "linux" && !strings.Contains(r.calls, "gremlins memory 4194304\n") {
+		t.Errorf("gremlins ran without the memory limit:\n%s", r.calls)
 	}
 	if !strings.Contains(r.logs, "TOOL-LOG LIVED") {
 		t.Errorf("the log beside the report does not hold gremlins' output:\n%s", r.logs)
