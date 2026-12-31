@@ -411,7 +411,11 @@ func (d *Driver) PlaceOrder(ctx context.Context, req exchangex.PlaceReq) (exchan
 	o := exchangex.Order{ClientOID: req.ClientOID, Symbol: req.Symbol, Side: req.Side, Price: req.Price, Qty: req.Qty, ReduceOnly: req.ReduceOnly}
 	switch {
 	case r.Error != "":
-		return exchangex.Order{}, fmt.Errorf("hyperliquid: order rejected: %s", r.Error)
+		err := fmt.Errorf("hyperliquid: order rejected: %s", r.Error)
+		if strings.Contains(strings.ToLower(r.Error), "duplicate") {
+			return exchangex.Order{}, err // the venue may have the order already
+		}
+		return exchangex.Order{}, exchangex.Refused(err)
 	case r.Resting != nil:
 		o.ID, o.Status = strconv.FormatInt(r.Resting.Oid, 10), "open"
 	case r.Filled != nil:

@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"math"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -230,7 +233,7 @@ func TestPlainStopKeepsAFillOfTheHalt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := stop(e, "g", false, false, shownTerms(t, e)); code == 0 {
+	if code := stop(e, "g", false, false, shownTerms(t, e), nil); code == 0 {
 		t.Error("the stop went ahead without a person's yes")
 	}
 	if n := countCalls(fx.calls, "cancel"); n != 5 || fx.closes != 0 {
@@ -247,7 +250,9 @@ func TestPlainStopKeepsAFillOfTheHalt(t *testing.T) {
 
 // With no loop running, as after a crash, the stop itself cancels the
 // orders, and one can fill right before its cancel. The stop then ends with
-// the bot halted, not stopped, so a person can still close the position.
+// the bot halted, not stopped, so a person can still close the position. The
+// halt keeps what the run knows of itself, stands in the audit log and
+// alerts.
 func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
 	fx := &fakeEx{perms: permsTrade, book: true}
 	startedRun(t, fx)
@@ -256,7 +261,17 @@ func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
 			fx.done, fx.held = cid, fx.orders[cid].Qty // the venue holds what it filled
 		}
 	}
+	before := savedRuntime(t).Meta
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
 	code, e, asked := asAgent(t, "run", "stop", "g")
+	os.Stderr = stderr
+	_ = w.Close()
+	said, _ := io.ReadAll(r)
 	if code == 0 || asked || !strings.HasPrefix(e.Error, "NEEDS_PERSON: bot g now holds a position") {
 		t.Fatalf("%d asked=%v %+v", code, asked, e)
 	}
@@ -264,12 +279,75 @@ func TestPlainStopKeepsAFillOfItsOwnCancel(t *testing.T) {
 	if rt.Status != "halted" || rt.Meta["halt_reason"] == "" || live.NetSize(&rt) == 0 {
 		t.Errorf("status %q, reason %q, net %v", rt.Status, rt.Meta["halt_reason"], live.NetSize(&rt))
 	}
+	for _, key := range []string{"run_id", "plan"} {
+		if before[key] == "" || rt.Meta[key] != before[key] {
+			t.Errorf("%s is %q after the halt, was %q", key, rt.Meta[key], before[key])
+		}
+	}
+	if !strings.Contains(string(said), "ALERT [g]: HALTED: "+rt.Meta["halt_reason"]) || !strings.Contains(string(said), "holds a position") {
+		t.Errorf("the alert says %q", said)
+	}
+	if got := haltReasons(t); len(got) != 1 || got[0] != rt.Meta["halt_reason"] {
+		t.Errorf("halts in the audit log: %q, want one with the reason %q", got, rt.Meta["halt_reason"])
+	}
 	asPerson(t, "y")
 	if code, e := call(t, "run", "stop", "g", "--flatten"); code != 0 {
 		t.Fatalf("the close after it: %d %+v", code, e)
 	}
 	if rt := savedRuntime(t); fx.closes == 0 || rt.Status != "stopped" {
 		t.Errorf("closes %d, status %q", fx.closes, rt.Status)
+	}
+}
+
+// haltReasons are the reasons of bot g's halts in the audit log.
+func haltReasons(t *testing.T) []string {
+	t.Helper()
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	if err := e.st.View(func(s *store.State) error {
+		for _, entry := range s.Audit {
+			var rec struct{ Command, Bot, Reason string }
+			if err := json.Unmarshal(entry.Data, &rec); err != nil {
+				return err
+			}
+			if rec.Command == "run.halt" && rec.Bot == "g" {
+				reasons = append(reasons, rec.Reason)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return reasons
+}
+
+// A `run stop --flatten` that leaves an order on the exchange is a failure
+// also when it closed the position: it exits with an error that names the
+// order, alerts, and does not mark the bot stopped.
+func TestFlattenStopFailsWhenAnOrderIsLeft(t *testing.T) {
+	fx := startedWithPosition(t)
+	fx.refuse = lastOrder(t)
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, msg, alert := stopOutput(t, e, true)
+	if code != 1 {
+		t.Errorf("exit code %d, want 1", code)
+	}
+	for _, say := range []string{"flatten: ", fx.refuse, "not marked stopped", "check your position and balance"} {
+		if !strings.Contains(msg, say) {
+			t.Errorf("the error %q does not say %q", msg, say)
+		}
+	}
+	if !strings.Contains(alert, "flatten failed: ") || !strings.Contains(alert, fx.refuse) {
+		t.Errorf("the alert says %q", alert)
+	}
+	if rt := savedRuntime(t); fx.closes != 1 || rt.Status != "running" || live.NetSize(&rt) != 0 {
+		t.Errorf("closes %d, status %q, net %v; want one close and a bot still running", fx.closes, rt.Status, live.NetSize(&rt))
 	}
 }
 
@@ -302,5 +380,226 @@ func TestFlattenQuestionClosesThePosition(t *testing.T) {
 	code, _, q := askedAtMac(t, false, "run", "stop", "g", "--flatten")
 	if code == 0 || !strings.Contains(q, "close its position at the market price") || strings.Contains(q, "stays open") {
 		t.Errorf("%d question %q", code, q)
+	}
+}
+
+// forgotten makes the venue no longer find the last order of bot g, sent
+// long ago, and returns its client order ID.
+func forgotten(t *testing.T, fx *fakeEx) string {
+	t.Helper()
+	changeStore(t, func(s *store.State) {
+		rt := s.Runtimes["g"]
+		for i := range rt.Orders {
+			rt.Orders[i].SentAt = time.Now().Add(-time.Hour)
+		}
+		s.Runtimes["g"] = rt
+	})
+	fx.gone = lastOrder(t)
+	return fx.gone
+}
+
+// saysNotFound checks that text names the order the venue does not find, says
+// that nobody knows its state, and tells the person what to check.
+func saysNotFound(t *testing.T, text, cid string) {
+	t.Helper()
+	want := "the exchange does not find " + cid + ", so its state is not known; check your position and balance on the exchange"
+	if !strings.Contains(text, want) {
+		t.Errorf("%q does not say %q", text, want)
+	}
+}
+
+// An old order the venue does not find does not keep a bot from stopping,
+// but the stop is never silent about it: it fails and names the order. The
+// next stop has nothing left to do.
+func TestStopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--flatten"}} {
+		t.Run("stop "+strings.Join(flags, " "), func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true}
+			startedRun(t, fx)
+			cid := forgotten(t, fx)
+			asPerson(t, "y")
+			stop := append([]string{"run", "stop", "g"}, flags...)
+			code, e := call(t, stop...)
+			if code == 0 || !strings.HasPrefix(e.Error, "stopped g") {
+				t.Errorf("%d %+v", code, e)
+			}
+			saysNotFound(t, e.Error, cid)
+			if rt := savedRuntime(t); rt.Status != "stopped" {
+				t.Errorf("status %q", rt.Status)
+			}
+			if code, e := call(t, stop...); code != 0 {
+				t.Errorf("the next stop: %d %+v", code, e)
+			}
+		})
+	}
+}
+
+// The loop's own halt can be the one that no longer finds the order. The stop
+// that ended the loop still names it, as the loop's answer stands in another
+// terminal.
+func TestStopNamesAnOrderTheLoopNoLongerFinds(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	_, sig, done := liveLoop(t, fx)
+	cid := lastOrder(t)
+	prev, prevWait := signalLoop, stopWait
+	stopWait = 3 * time.Second
+	signalLoop = func(int) error {
+		sig <- syscall.SIGTERM
+		ended(t, done)
+		changeStore(t, func(s *store.State) { // as the halt records an old order that is not found
+			rt := s.Runtimes["g"]
+			rt.Orders[4].Status = live.StatusFailed
+			s.Runtimes["g"] = rt
+		})
+		return nil
+	}
+	t.Cleanup(func() { signalLoop, stopWait = prev, prevWait })
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	code := runStop([]string{"g"}) // its baseline is from before the loop's halt
+	os.Stdout = stdout
+	_ = w.Close()
+	said, _ := io.ReadAll(r) // the loop runs in this process, so its answer comes first
+	if code == 0 {
+		t.Error("exit code 0")
+	}
+	_, answer, found := strings.Cut(string(said), `"command":"run.stop"`)
+	if !found {
+		t.Fatalf("no answer of the stop: %q", said)
+	}
+	saysNotFound(t, answer, cid)
+}
+
+// An order the venue refused never existed, so no answer calls its state
+// unknown.
+func TestLostOrdersLeavesOutARefusedOne(t *testing.T) {
+	rt := &store.Runtime{Orders: []store.Order{
+		{ClientOID: "refused", Status: live.StatusFailed, Refused: true},
+		{ClientOID: "before", Status: live.StatusFailed},
+		{ClientOID: "lost", Status: live.StatusFailed},
+		{ClientOID: "open", Status: live.StatusOpen},
+	}}
+	got := lostOrders(rt, map[string]bool{"before": true})
+	if !strings.Contains(got, "does not find lost,") {
+		t.Errorf("%q, want only the order named lost", got)
+	}
+}
+
+// A close the venue took and whose end is not known is named when the
+// folder cannot be written, so nobody closes the same size twice by hand.
+func TestSentClose(t *testing.T) {
+	for name, c := range map[string]struct {
+		o    store.Order
+		want string
+	}{
+		"open":       {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusOpen}, "c"},
+		"unknown":    {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusUnknown}, "c"},
+		"filled":     {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusFilled}, ""},
+		"not sent":   {store.Order{ClientOID: "c", Close: true, Status: live.StatusPending}, ""},
+		"no answer":  {store.Order{ClientOID: "earlier", Close: true, Status: live.StatusPending}, "earlier"},
+		"refused":    {store.Order{ClientOID: "earlier", Close: true, Status: live.StatusPending, Refused: true}, ""},
+		"grid order": {store.Order{ClientOID: "c", ExchangeID: "7", Status: live.StatusOpen}, ""},
+	} {
+		if got := sentClose(&store.Runtime{Orders: []store.Order{c.o}}, []string{"earlier"}); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A stop that fails for another reason names the order too: it is recorded
+// as not found, so the next stop no longer asks the venue about it.
+func TestFailedStopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	cid := forgotten(t, fx)
+	fx.refuse = savedRuntime(t).Orders[0].ClientOID
+	asPerson(t, "y")
+	code, e := call(t, "run", "stop", "g")
+	if code == 0 || !strings.Contains(e.Error, "refused the cancel") {
+		t.Errorf("%d %+v", code, e)
+	}
+	saysNotFound(t, e.Error, cid)
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// When the venue does not answer about an order whose send was never
+// confirmed, the stop tells the person what to check before a retry.
+func TestStopWithAnUnansweredPendingOrderSaysWhatToCheck(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	changeStore(t, func(s *store.State) {
+		rt := s.Runtimes["g"]
+		rt.Orders[4].Status, rt.Orders[4].ExchangeID = live.StatusPending, ""
+		s.Runtimes["g"] = rt
+	})
+	fx.badReads = 100
+	asPerson(t, "y")
+	code, e := call(t, "run", "stop", "g")
+	if code == 0 || !strings.Contains(e.Error, "check your position and balance on the exchange before you retry") {
+		t.Errorf("%d %+v", code, e)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// The live loop is not silent about such an order either, whether it halts
+// on a signal or stops by itself when the price leaves the range: it exits
+// with an error and alerts, and both name the order.
+func TestLoopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
+	for _, exit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "signal", true: "exit"}[exit], func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true}
+			startedRun(t, fx)
+			cid := forgotten(t, fx)
+			e, err := newEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := e.load("g")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig := make(chan os.Signal, 1)
+			prev := runEvery
+			t.Cleanup(func() { runEvery = prev })
+			runEvery = time.Hour
+			if exit {
+				runEvery = 5 * time.Millisecond
+				l.bot.OnExit, fx.price = "stop", l.bot.Upper*1.01
+			} else {
+				sig <- syscall.SIGTERM
+			}
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, stderr := os.Stdout, os.Stderr
+			os.Stdout, os.Stderr = w, w
+			code := runLoop(e, &l.bot, fx, &l.rt, sig)
+			os.Stdout, os.Stderr = stdout, stderr
+			_ = w.Close()
+			said, _ := io.ReadAll(r)
+			if code == 0 {
+				t.Error("exit code 0")
+			}
+			answers := 0
+			for _, line := range strings.Split(strings.TrimSpace(string(said)), "\n") {
+				if strings.HasPrefix(line, "cuwan ALERT") && !strings.Contains(line, cid) {
+					continue // the alert of the exit itself
+				}
+				saysNotFound(t, line, cid)
+				answers++
+			}
+			if answers < 2 {
+				t.Errorf("want an alert and an answer that name the order: %q", said)
+			}
+		})
 	}
 }

@@ -3,9 +3,11 @@ package binance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -174,5 +176,43 @@ func TestOtherRefusalIsNotSentAgain(t *testing.T) {
 	}
 	if orders != 1 {
 		t.Errorf("the order was sent %d times, want 1", orders)
+	}
+}
+
+// Only an answer that leaves no doubt says that an order was not taken. A
+// server error, a code the driver does not know, an answer that is not JSON
+// and an order the venue already has stay unclear.
+func TestPlaceOrderSaysWhenTheVenueRefused(t *testing.T) {
+	for _, c := range []struct {
+		status  int
+		body    string
+		refused bool
+	}{
+		{400, `{"code":-2010,"msg":"Account has insufficient balance for requested action."}`, true},
+		{400, `{"code":-2010,"msg":"Duplicate order sent."}`, false},
+		{400, `{"code":-1013,"msg":"Filter failure: NOTIONAL"}`, true},
+		{429, `{"code":-1003,"msg":"Too many requests."}`, true},
+		{401, `{"code":-2015,"msg":"Invalid API-key, IP, or permissions for action."}`, true},
+		{400, `{"code":-1007,"msg":"Timeout waiting for response from backend server."}`, false},
+		{400, `{"code":-9999,"msg":"new"}`, false},
+		{503, `{"code":-1013,"msg":"Filter failure: NOTIONAL"}`, false},
+		{403, `<html>`, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v3/time" {
+				_ = json.NewEncoder(w).Encode(map[string]int64{"serverTime": time.Now().UnixMilli()})
+				return
+			}
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.body))
+		}))
+		_, err := clockDriver(srv).PlaceOrder(context.Background(), exchangex.PlaceReq{Symbol: "BTCUSDT", Side: "buy", Price: 1, Qty: 1, ClientOID: "c1"})
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), c.body) {
+			t.Errorf("%d %s: error %v does not hold the answer", c.status, c.body, err)
+		}
+		if errors.Is(err, exchangex.ErrRefused) != c.refused {
+			t.Errorf("%d %s: refused %v, want %v", c.status, c.body, !c.refused, c.refused)
+		}
 	}
 }

@@ -98,6 +98,7 @@ type Order struct {
 	Status     string    `json:"status"`
 	SentAt     time.Time `json:"sent_at"`
 	Misses     int       `json:"misses,omitempty"`
+	Refused    bool      `json:"refused,omitempty"` // the venue said it did not take the order
 	Parent     string    `json:"parent,omitempty"`
 	Countered  bool      `json:"countered,omitempty"`
 }
