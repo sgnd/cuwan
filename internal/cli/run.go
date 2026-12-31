@@ -420,7 +420,7 @@ func runStop(args []string) int {
 		if err != nil {
 			return out.Fail("run.stop", err, 1)
 		}
-		shown := l.terms()
+		shown, gone := l.terms(), notFound(&l.rt)
 		if flatten && movedSinceStart(&l.rt, shown) {
 			return out.Fail("run.stop", flattenMoved(name), 1)
 		}
@@ -439,7 +439,7 @@ func runStop(args []string) int {
 			}
 			confirmed = true
 		}
-		return stop(e, name, flatten, confirmed, shown)
+		return stop(e, name, flatten, confirmed, shown, gone)
 	})
 }
 
@@ -503,8 +503,10 @@ func filledOnVenue(e *env, l *loaded) bool {
 
 // stop ends a bot's run with the terms the person saw in the question.
 // confirmed says a person said yes; without it a stop that finds a position
-// under the lock stops there.
-func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
+// under the lock stops there. gone are the orders already recorded as not
+// found before: the loop's own halt may add to them, and the stop names
+// what was added.
+func stop(e *env, name string, flatten, confirmed bool, shown terms, gone map[string]bool) int {
 	ctx := context.Background()
 	lock, err := takeOver(e.dir, name)
 	if err != nil {
@@ -519,25 +521,6 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		return out.Fail("run.stop", changed(name, "this stop cancelled and closed nothing itself (a live loop of the bot, if one ran, halted and cancelled its orders)"), 1)
 	}
 	bot, rt := l.bot, l.rt
-	if !l.running() {
-		out.Print(os.Stdout, "run.stop", map[string]string{"name": name}, name+" is not running")
-		return 0
-	}
-	if flatten && movedSinceStart(&rt, shown) {
-		return out.Fail("run.stop", flattenMoved(name), 1)
-	}
-	if !confirmed && (holdsPosition(&rt) || filledOnVenue(e, &l)) {
-		// The loop filled an order after the first look; its halt, if it
-		// ran, cancelled the bot's orders, so the position now stays
-		// unwatched until a person acts.
-		return out.Fail("run.stop", stopHoldsPosition(name), 1)
-	}
-	drv, err := e.open(l.x, l.secret)
-	if err != nil {
-		return out.Fail("run.stop", err, 1)
-	}
-	onBook := liveOrders(&rt)
-	gone := notFound(&rt)
 	// fail ends the stop with err, and names the orders the exchange did not
 	// find: they no longer keep the bot from stopping, so only this says it.
 	fail := func(err error) int {
@@ -546,6 +529,27 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		}
 		return out.Fail("run.stop", err, 1)
 	}
+	if !l.running() {
+		if lostOrders(&rt, gone) != "" {
+			return fail(errors.New(name + " is not running"))
+		}
+		out.Print(os.Stdout, "run.stop", map[string]string{"name": name}, name+" is not running")
+		return 0
+	}
+	if flatten && movedSinceStart(&rt, shown) {
+		return fail(flattenMoved(name))
+	}
+	if !confirmed && (holdsPosition(&rt) || filledOnVenue(e, &l)) {
+		// The loop filled an order after the first look; its halt, if it
+		// ran, cancelled the bot's orders, so the position now stays
+		// unwatched until a person acts.
+		return fail(stopHoldsPosition(name))
+	}
+	drv, err := e.open(l.x, l.secret)
+	if err != nil {
+		return fail(err)
+	}
+	onBook := liveOrders(&rt)
 	var notSaved error // the first save that failed: cuwan cannot save to its folder
 	save := func() error {
 		err := e.saver(&rt)()
@@ -609,6 +613,17 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 	return 0
 }
 
+// sentClose returns the client order ID of a close the exchange took and
+// whose end is not known, or "".
+func sentClose(rt *store.Runtime) string {
+	for _, o := range rt.Orders {
+		if o.Close && o.ExchangeID != "" && (o.Status == live.StatusOpen || o.Status == live.StatusUnknown) {
+			return o.ClientOID
+		}
+	}
+	return ""
+}
+
 // notFound is the set of orders recorded as failed: the exchange did not
 // find them.
 func notFound(rt *store.Runtime) map[string]bool {
@@ -623,11 +638,12 @@ func notFound(rt *store.Runtime) map[string]bool {
 
 // lostOrders names the orders the exchange did not find since before, or is
 // "" when there are none. Such an order was never placed, or the exchange
-// no longer shows it; nobody knows whether it filled.
+// no longer shows it; nobody knows whether it filled. An order the exchange
+// refused is not one of them: it never existed.
 func lostOrders(rt *store.Runtime, before map[string]bool) string {
 	var ids []string
 	for _, o := range rt.Orders {
-		if o.Status == live.StatusFailed && !before[o.ClientOID] {
+		if o.Status == live.StatusFailed && !o.Refused && !before[o.ClientOID] {
 			ids = append(ids, o.ClientOID)
 		}
 	}
@@ -705,6 +721,8 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 	}
 	if note := live.SoldNote(bot, rt); flatten && note != "" {
 		parts = append(parts, note) // spot, sold more than it bought: nothing to close, cuwan never buys back
+	} else if id := sentClose(rt); flatten && id != "" {
+		parts = append(parts, "the close "+id+" was sent and its end is not known, so check your position and balance on the exchange before you close anything by hand")
 	} else if net := live.NetSize(rt); flatten && math.Abs(net) >= live.Eps {
 		parts = append(parts, fmt.Sprintf("the bot's own position of %g is not closed: cuwan records a close order before it sends it, so close it on the exchange", net))
 	}

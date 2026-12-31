@@ -233,7 +233,7 @@ func TestPlainStopKeepsAFillOfTheHalt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := stop(e, "g", false, false, shownTerms(t, e)); code == 0 {
+	if code := stop(e, "g", false, false, shownTerms(t, e), nil); code == 0 {
 		t.Error("the stop went ahead without a person's yes")
 	}
 	if n := countCalls(fx.calls, "cancel"); n != 5 || fx.closes != 0 {
@@ -431,6 +431,81 @@ func TestStopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
 				t.Errorf("the next stop: %d %+v", code, e)
 			}
 		})
+	}
+}
+
+// The loop's own halt can be the one that no longer finds the order. The stop
+// that ended the loop still names it, as the loop's answer stands in another
+// terminal.
+func TestStopNamesAnOrderTheLoopNoLongerFinds(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade}
+	_, sig, done := liveLoop(t, fx)
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := notFound(&store.Runtime{Orders: savedRuntime(t).Orders})
+	cid := lastOrder(t)
+	prev, prevWait := signalLoop, stopWait
+	stopWait = 3 * time.Second
+	signalLoop = func(int) error {
+		sig <- syscall.SIGTERM
+		ended(t, done)
+		changeStore(t, func(s *store.State) { // as the halt records an old order that is not found
+			rt := s.Runtimes["g"]
+			rt.Orders[4].Status = live.StatusFailed
+			s.Runtimes["g"] = rt
+		})
+		return nil
+	}
+	t.Cleanup(func() { signalLoop, stopWait = prev, prevWait })
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	code := stop(e, "g", false, true, shownTerms(t, e), gone)
+	os.Stdout = stdout
+	_ = w.Close()
+	said, _ := io.ReadAll(r)
+	if code == 0 {
+		t.Error("exit code 0")
+	}
+	saysNotFound(t, string(said), cid)
+}
+
+// An order the venue refused never existed, so no answer calls its state
+// unknown.
+func TestLostOrdersLeavesOutARefusedOne(t *testing.T) {
+	rt := &store.Runtime{Orders: []store.Order{
+		{ClientOID: "refused", Status: live.StatusFailed, Refused: true},
+		{ClientOID: "before", Status: live.StatusFailed},
+		{ClientOID: "lost", Status: live.StatusFailed},
+		{ClientOID: "open", Status: live.StatusOpen},
+	}}
+	got := lostOrders(rt, map[string]bool{"before": true})
+	if !strings.Contains(got, "does not find lost,") {
+		t.Errorf("%q, want only the order named lost", got)
+	}
+}
+
+// A close the venue took and whose end is not known is named when the
+// folder cannot be written, so nobody closes the same size twice by hand.
+func TestSentClose(t *testing.T) {
+	for name, c := range map[string]struct {
+		o    store.Order
+		want string
+	}{
+		"open":       {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusOpen}, "c"},
+		"unknown":    {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusUnknown}, "c"},
+		"filled":     {store.Order{ClientOID: "c", Close: true, ExchangeID: "7", Status: live.StatusFilled}, ""},
+		"not sent":   {store.Order{ClientOID: "c", Close: true, Status: live.StatusPending}, ""},
+		"grid order": {store.Order{ClientOID: "c", ExchangeID: "7", Status: live.StatusOpen}, ""},
+	} {
+		if got := sentClose(&store.Runtime{Orders: []store.Order{c.o}}); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }
 

@@ -148,8 +148,7 @@ func TestCancelFindsAFillTheFirstReadsMiss(t *testing.T) {
 	}
 }
 
-// Several orders can fill at once right before their cancels, each seen late.
-// Every fill counts, and an order that did not fill ends as cancelled.
+// Several orders can fill during one stop. Every fill counts, and an order that did not fill ends as cancelled.
 func TestCancelFindsEveryFillOfSeveralOrders(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		noPause(t)
@@ -551,11 +550,10 @@ func TestApplyKeepsWhatFilled(t *testing.T) {
 }
 
 // The three limits hold together. Five reads 400 ms apart give a venue
-// 1.6 seconds to show how an order ended; one read would take a late answer
-// for the last word, and no gap would ask the same late copy five times.
+// 1.6 seconds to show how an order ended.
 // The second try of a flatten gives a slow order the same time once more.
 // The waits of two tries and one close are 4.8 seconds, so a bot is not kept
-// long from its close. The changelog promises up to 5 reads.
+// long from its close.
 func TestFinalReadLimits(t *testing.T) {
 	if finalReads != 5 || finalReadGap != 400*time.Millisecond || flattenTries != 2 {
 		t.Errorf("%d reads, %v apart, %d tries; want 5, 400ms and 2", finalReads, finalReadGap, flattenTries)
@@ -850,5 +848,73 @@ func TestStepKeepsARecordedFill(t *testing.T) {
 		if o.Filled != c.want || o.Status != StatusOpen {
 			t.Errorf("the book says %g: %+v, want %g filled", c.book, *o, c.want)
 		}
+	}
+}
+
+// A counter order the venue refuses never existed, so it does not keep a spot
+// bot from its protective close. One whose answer is unclear may exist and
+// may have filled, so there the close waits.
+func TestSpotCloseAfterACounterOrderThatDidNotGoThrough(t *testing.T) {
+	for _, refused := range []bool{true, false} {
+		noPause(t)
+		b := newBook(100)
+		rt, save, _ := start(t, b, gridBot)
+		b.fill(t, "buy", 95)
+		b.free = 1
+		b.placeErr = func(r exchangex.PlaceReq) (bool, error) {
+			if r.IOC {
+				return true, nil
+			}
+			err := errors.New("fake: not taken")
+			if refused {
+				err = exchangex.Refused(err)
+			}
+			return false, err
+		}
+		if _, err := Step(context.Background(), gridBot, b, rt, save); err == nil {
+			t.Fatal("the counter order went through")
+		}
+		last := rt.Orders[len(rt.Orders)-1]
+		if last.Status != StatusPending || last.Refused != refused {
+			t.Fatalf("refused=%v: recorded %+v; want it pending, so its level waits", refused, last)
+		}
+		b.placed = nil
+		err := Flatten(context.Background(), gridBot, b, rt, save)
+		if refused && (err != nil || len(b.placed) != 1 || b.free != 0 || NetSize(rt) != 0 || rt.Status != "stopped") {
+			t.Errorf("refused: error %v, sent %+v, free %g, net %g, status %s", err, b.placed, b.free, NetSize(rt), rt.Status)
+		}
+		if !refused && (err == nil || !strings.Contains(err.Error(), last.ClientOID) || len(b.placed) != 0 || rt.Status == "stopped") {
+			t.Errorf("unclear: error %v, sent %+v, status %s", err, b.placed, rt.Status)
+		}
+	}
+}
+
+// An order the venue finds after all counts as it is, also when the answer
+// to its send was a refusal.
+func TestRefusedOrderThatTheVenueFindsCounts(t *testing.T) {
+	noPause(t)
+	b := newBook(100)
+	rt, save, _ := start(t, b, gridBot)
+	o := &rt.Orders[0]
+	o.Status, o.Refused = StatusPending, true
+	b.orders[o.ClientOID].Status, b.orders[o.ClientOID].Filled = StatusFilled, o.Qty
+	if err := CancelAll(context.Background(), gridBot, b, rt, save); err != nil {
+		t.Fatal(err)
+	}
+	if o.Status != StatusFilled || NetSize(rt) != o.Qty {
+		t.Errorf("recorded %+v, net %g", *o, NetSize(rt))
+	}
+}
+
+// When the venue does not answer about a pending order, the error names it.
+func TestReconcileNamesTheOrderItCannotRead(t *testing.T) {
+	b := newBook(100)
+	rt, save, _ := start(t, b, gridBot)
+	rt.Orders[1].Status = StatusPending
+	v := lagging(b, 0)
+	v.readErr = func(string) error { return errors.New("fake: no answer") }
+	err := Reconcile(context.Background(), gridBot, v, rt, save)
+	if err == nil || !strings.Contains(err.Error(), rt.Orders[1].ClientOID) || !strings.Contains(err.Error(), "no answer") {
+		t.Errorf("error %v", err)
 	}
 }

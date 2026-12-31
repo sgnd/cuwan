@@ -593,19 +593,45 @@ func (d *Driver) send(ctx context.Context, base, method, path string, q url.Valu
 	}
 	if resp.StatusCode >= 300 {
 		var e struct {
-			Code int `json:"code"`
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
 		}
 		_ = json.Unmarshal(body, &e) // an answer that is not JSON leaves Code 0
 		if e.Code == codeNoSuchOrder || e.Code == codeUnknownOrder {
 			return false, fmt.Errorf("binance: %w", exchangex.ErrOrderNotFound)
 		}
+		err := d.clean(fmt.Errorf("binance: %s: %s", resp.Status, truncate(body)))
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && refusal(e.Code, e.Msg) {
+			err = exchangex.Refused(err)
+		}
 		// only a refusal (4xx) for the time is sent again; a server error never is
-		return resp.StatusCode < 500 && e.Code == codeTimestamp, d.clean(fmt.Errorf("binance: %s: %s", resp.Status, truncate(body)))
+		return resp.StatusCode < 500 && e.Code == codeTimestamp, err
 	}
 	if dest == nil {
 		return false, nil
 	}
 	return false, json.Unmarshal(body, dest)
+}
+
+// refusal reports whether an error code says that the venue did not take a
+// new order. A code that is not listed counts as unclear. The venue also
+// answers -2010 to an order it already has, which is no refusal of it.
+func refusal(code int, msg string) bool {
+	switch code {
+	case -1003, // too many requests
+		-1013,         // a price, size or value filter
+		-1015,         // too many orders
+		codeTimestamp, // outside the time window
+		-1111,         // too many decimals
+		-2014, -2015,  // the key, its permissions or its addresses
+		-2018, -2019, // futures: balance or margin too small
+		-2022, // futures: reduce-only refused
+		-4164: // futures: value too small
+		return true
+	case -2010: // spot: refused, such as a balance that is too small
+		return !strings.Contains(strings.ToLower(msg), "duplicate")
+	}
+	return false
 }
 
 // clean removes the key, the secret and the signed query from err.

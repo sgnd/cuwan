@@ -52,22 +52,21 @@ earlier version, check your position and balance on the exchange.
   this could also sell coins you already held. It could also, in rare
   cases, miss that an order filled and leave a position open. If you ran a
   bot live, check your open orders, position and balance on the exchange.
-- A stop or a close no longer calls an order cancelled when it does not
-  know how it ended. It fails, names the order and says what to check. If a
-  close ended with an error, check your position and balance before you run
-  `run stop --flatten` again.
+- A stop or a close that cannot tell how an order ended fails, names the
+  order and says what to check. On spot, Cuwan then sends no close, and a
+  running bot halts and alerts. If a close ended with an error, check your position and balance
+  before you run `run stop --flatten` again.
 - When the exchange does not find an order of the bot, the bot can still
   stop, but the command names the order, says that its state is not known
-  and exits non-zero.
-- A bot on `--on-exit pause` or `trail` that cannot tell how an order ended
-  writes it to the audit log and tries again, and halts after six failed
-  steps in a row.
+  and exits non-zero. A bot that keeps running alerts once for it.
+- A bot on `--on-exit pause` or `trail` whose order still shows open after
+  its cancel tries again, and halts after six failed steps in a row.
 - On futures, an order that does not cancel no longer keeps the protective
   close from being sent for the size Cuwan knows of.
 
 ### Rollback
 
-Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it. v1.0.3 does not have the fixes above, so check your open orders, position and balance on the exchange before you go back.
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). v1.0.3 opens the store of this version. v1.0.3 does not have the fixes above, so check your open orders, position and balance on the exchange before you go back.
 
 ## v1.0.3 - 2026-12-30
 

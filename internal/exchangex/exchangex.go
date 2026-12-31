@@ -35,6 +35,19 @@ const (
 // ErrOrderNotFound means the venue has no order with that ID. Drivers wrap it.
 var ErrOrderNotFound = errors.New("order not found")
 
+// ErrRefused means the venue answered that it did not take an order, so the
+// order never existed. A driver marks an error with Refused only when the
+// answer leaves no doubt; a timeout or a server error is never marked.
+var ErrRefused = errors.New("order refused")
+
+// Refused marks err as ErrRefused and keeps its text.
+func Refused(err error) error { return refused{err} }
+
+type refused struct{ error }
+
+func (refused) Is(target error) bool { return target == ErrRefused }
+func (r refused) Unwrap() error      { return r.error }
+
 // Exchange is a venue driver. Every method that sends a key goes through the
 // driver's error cleaning (CleanErr), so no error holds a key or signature.
 type Exchange interface {

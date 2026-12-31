@@ -136,8 +136,12 @@ func TestPlaceOrderFilledAndRejected(t *testing.T) {
 		t.Fatalf("%+v %v", o, err)
 	}
 	v.reply = statuses(map[string]any{"error": "Order must have minimum value of $10."})
-	if _, err := d.PlaceOrder(context.Background(), exchangex.PlaceReq{Symbol: "BTC", Side: "buy", Price: 1, Qty: 0.5}); err == nil || !strings.Contains(err.Error(), "minimum value") {
+	if _, err := d.PlaceOrder(context.Background(), exchangex.PlaceReq{Symbol: "BTC", Side: "buy", Price: 1, Qty: 0.5}); !errors.Is(err, exchangex.ErrRefused) || !strings.Contains(err.Error(), "minimum value") {
 		t.Fatalf("err %v", err)
+	}
+	v.reply = statuses(map[string]any{"error": "Duplicate cloid."})
+	if _, err := d.PlaceOrder(context.Background(), exchangex.PlaceReq{Symbol: "BTC", Side: "buy", Price: 1, Qty: 0.5}); err == nil || errors.Is(err, exchangex.ErrRefused) {
+		t.Fatalf("an order the venue may have already: err %v", err)
 	}
 }
 
