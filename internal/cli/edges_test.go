@@ -284,3 +284,40 @@ func TestStopNotSavedAnswers(t *testing.T) {
 		t.Errorf("the smallest position: %s", said)
 	}
 }
+
+// The loop may have ended by itself after the question. The stop has nothing
+// left to do then, but it still names an order that was lost in between.
+func TestStopOfAnEndedRunNamesALostOrder(t *testing.T) {
+	setup(t, &fakeEx{})
+	changeStore(t, func(s *store.State) {
+		s.Runtimes["g"] = store.Runtime{Bot: "g", Status: "stopped", Orders: []store.Order{{ClientOID: "c", Status: live.StatusFailed}}}
+	})
+	e, err := newEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, said := output(t, func() int { return stop(e, "g", false, true, shownTerms(t, e), nil) })
+	if code == 0 || !strings.Contains(said, "g is not running; the exchange does not find c, so its state is not known") {
+		t.Errorf("%d %s", code, said)
+	}
+	if code, said := output(t, func() int { return stop(e, "g", false, true, shownTerms(t, e), map[string]bool{"c": true}) }); code != 0 {
+		t.Errorf("an order named before: %d %s", code, said)
+	}
+}
+
+// A stop that cannot write its folder names an earlier close whose end is
+// not known, and does not tell the person to close the position by hand.
+func TestStopNotSavedNamesAnEarlierClose(t *testing.T) {
+	setup(t, &fakeEx{})
+	rt := &store.Runtime{Orders: []store.Order{
+		{ClientOID: "b", Side: exchangex.SideBuy, Filled: 1, Status: live.StatusFilled},
+		{ClientOID: "earlier", Side: exchangex.SideSell, Qty: 1, Close: true, Status: live.StatusPending},
+	}}
+	bot := &store.Bot{Name: "g", Symbol: "BTCUSDT"}
+	_, said := output(t, func() int {
+		return stopNotSaved(context.Background(), bot, &fakeEx{refuse: "earlier"}, rt, liveOrders(rt), true, errors.New("fake: the disk is full"))
+	})
+	if !strings.Contains(said, "the close earlier was sent and its end is not known, so check your position and balance on the exchange before you close anything by hand") || strings.Contains(said, "is not closed") {
+		t.Errorf("%s", said)
+	}
+}
