@@ -4,6 +4,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -13,7 +14,21 @@ import (
 // The folder can fill up between the save of the last cancel and the save of
 // the halt. The stop then says that it could not record the halt, and
 // announces none: the run still shows as running, with nothing watching it.
+//
+// A file size limit makes that one save fail. It holds for the whole process,
+// so the test runs itself again in a process of its own: here it could also
+// stop the log that `go test` keeps of the files a test opens.
 func TestPlainStopSaysWhenItCannotSaveTheHalt(t *testing.T) {
+	const own = "CUWAN_TEST_FILE_LIMIT"
+	if os.Getenv(own) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=30s") // #nosec G204 G702 -- this test binary
+		cmd.Env = append(os.Environ(), own+"=1")
+		said, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(said), "--- PASS: "+t.Name()) {
+			t.Fatalf("%v\n%s", err, said)
+		}
+		return
+	}
 	fx := &fakeEx{perms: permsTrade, book: true}
 	startedRun(t, fx)
 	var before syscall.Rlimit
