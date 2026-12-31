@@ -15,8 +15,8 @@ earlier version, check your position and balance on the exchange.
 - Stops and closes hold up when the exchange answers late: Cuwan counts a
   fill right before a cancel, and does not send a close again while the
   end of the last one is unknown.
-- When a stop or a close cannot tell how an order ended, it says so, exits
-  non-zero and asks you to check your position and balance on the exchange.
+- When a stop or a close cannot tell how an order ended, it says so and
+  exits non-zero. Then check your position and balance on the exchange.
 - A script or a schedule can stop a bot that holds no position, with no
   question. A bot that holds a position still asks a person, and the
   question says the preventive close stops.
@@ -72,7 +72,7 @@ earlier version, check your position and balance on the exchange.
 
 ### Rollback
 
-Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it. Before you go back, check on the exchange that no close of yours is still open: v1.0.3 can send it again.
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it. Before you go back, check your position and balance on the exchange: v1.0.3 can send a close again when it does not know how the last one ended.
 
 ## v1.0.3 - 2026-12-30
 
