@@ -13,9 +13,10 @@ earlier version, check your position and balance on the exchange.
 ### Highlights
 
 - Stops and closes hold up when the exchange answers late: Cuwan counts a
-  fill right before a cancel, and never sends the same close twice.
-- When Cuwan cannot tell how an order ended, it says so, exits non-zero
-  and asks you to check your position and balance on the exchange.
+  fill right before a cancel, and does not send a close again while the
+  end of the last one is unknown.
+- When a stop or a close cannot tell how an order ended, it says so, exits
+  non-zero and asks you to check your position and balance on the exchange.
 - A script or a schedule can stop a bot that holds no position, with no
   question. A bot that holds a position still asks a person, and the
   question says the preventive close stops.
@@ -42,9 +43,9 @@ earlier version, check your position and balance on the exchange.
   yet, or a read that fails, asks too. Its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
   `run stop --flatten`, a live `run start`, `bot rm`, `secret rm` and
   `secret set` of a key in use still ask.
-- If an order fills while a plain stop runs, the stop does not mark the bot
-  stopped. It answers NEEDS_PERSON, or the error when a cancel or a save
-  failed too. The position stays unwatched until a person runs
+- If an order fills while a plain stop that asked no one runs, it does not
+  mark the bot stopped. It answers NEEDS_PERSON, or the error when a
+  cancel or a save failed too. The position stays unwatched until a person runs
   `run stop --flatten` or closes it on the exchange.
 
 ### Fixed
@@ -52,22 +53,26 @@ earlier version, check your position and balance on the exchange.
 - An exchange may show an order's state late. Cuwan now sends all cancels
   first and then reads each order up to 5 times until its end shows, so a
   fill right before a cancel is counted. An order that still shows open,
-  or a state Cuwan does not know, is not called cancelled: the stop or the
-  exit fails, names it and says to check your position and balance. The
+  or a state Cuwan does not know, is not called cancelled: a stop or a
+  close fails, names it and says to check your position and balance. The
   same holds for an order sent in the last 2 minutes that the exchange does
-  not find.
+  not find. A bot on `--on-exit pause` or `trail` writes it to the audit
+  log and tries again, and halts after six failed steps in a row.
 - A close (`run stop --flatten`, the preventive close, take-profit,
   stop-loss and `--on-exit stop`) is not sent again while the exchange has
   not shown how the last one ended. Before, a late answer could make Cuwan
   send the same close again, on spot also from your own holding of the
-  coin. After a close on an earlier version, check your balance.
+  coin. After a close on an earlier version, check your balance. A close
+  that the exchange still does not find 2 minutes after it was sent counts
+  as never placed, and the next `run stop --flatten` sends it again: check
+  your position and balance before you run it.
 - On futures, an order that does not cancel, or still shows open after its
   cancel, no longer keeps the protective close from being sent for the size
   Cuwan knows of.
 
 ### Rollback
 
-Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it.
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it. Before you go back, check on the exchange that no close of yours is still open: v1.0.3 can send it again.
 
 ## v1.0.3 - 2026-12-30
 
