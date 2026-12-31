@@ -30,6 +30,27 @@ func TestRunStartRefusesBadArguments(t *testing.T) {
 	}
 }
 
+// A bot that cannot run is refused before anyone is asked about it.
+func TestRunStartRefusesABotThatDoesNotFitBeforeTheQuestion(t *testing.T) {
+	for want, change := range map[string]func(s *store.State){
+		"differ only in case": func(s *store.State) { b := s.Bots["g"]; b.Name = "G"; s.Bots["G"] = b },
+		"does not fit its exchange": func(s *store.State) {
+			x := s.Exchanges["fx"]
+			x.Market = exchangex.MarketSpot
+			s.Exchanges["fx"] = x
+		},
+	} {
+		fx := &fakeEx{perms: permsTrade}
+		setup(t, fx)
+		changeStore(t, change)
+		code, e, asked := asAgent(t, "run", "start", "g")
+		if code != 1 || asked || !strings.Contains(e.Error, want) || strings.Contains(e.Error, "NEEDS_PERSON") {
+			t.Errorf("%s: code %d, asked %v, %+v", want, code, asked, e)
+		}
+		noOrderSent(t, fx, want)
+	}
+}
+
 // The question names the run's own range when trail moved either end.
 func TestRunTermsAndTheRangeLine(t *testing.T) {
 	b, x := store.Bot{Name: "g", Lower: 90, Upper: 110, Levels: 5}, store.Exchange{Market: "spot"}
