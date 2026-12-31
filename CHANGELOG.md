@@ -12,11 +12,9 @@ earlier version, check your position and balance on the exchange.
 
 ### Highlights
 
-- Stops and closes hold up when the exchange answers late: Cuwan counts a
-  fill right before a cancel, and does not send a close again while the
-  end of the last one is unknown.
-- When a stop or a close cannot tell how an order ended, it says so and
-  exits non-zero. Then check your position and balance on the exchange.
+- Stops and closes keep better track of a bot's orders and its position.
+- When a stop or a close cannot tell how an order ended, it names the order
+  and exits non-zero. Then check your position and balance on the exchange.
 - A script or a schedule can stop a bot that holds no position, with no
   question. A bot that holds a position still asks a person, and the
   question says the preventive close stops.
@@ -50,29 +48,26 @@ earlier version, check your position and balance on the exchange.
 
 ### Fixed
 
-- An exchange may show an order's state late. Cuwan now sends all cancels
-  first and then reads each order up to 5 times until its end shows, so a
-  fill right before a cancel is counted. An order that still shows open,
-  or a state Cuwan does not know, is not called cancelled: a stop or a
-  close fails, names it and says to check your position and balance. The
-  same holds for an order sent in the last 2 minutes that the exchange does
-  not find. A bot on `--on-exit pause` or `trail` writes it to the audit
-  log and tries again, and halts after six failed steps in a row.
-- A close (`run stop --flatten`, the preventive close, take-profit,
-  stop-loss and `--on-exit stop`) is not sent again while the exchange has
-  not shown how the last one ended. Before, a late answer could make Cuwan
-  send the same close again, on spot also from your own holding of the
-  coin. After a close on an earlier version, check your balance. A close
-  that the exchange still does not find 2 minutes after it was sent counts
-  as never placed, and the next `run stop --flatten` sends it again: check
-  your position and balance before you run it.
-- On futures, an order that does not cancel, or still shows open after its
-  cancel, no longer keeps the protective close from being sent for the size
-  Cuwan knows of.
+- Cuwan could, in rare cases, send a closing order more than once; on spot
+  this could also sell coins you already held. It could also, in rare
+  cases, miss that an order filled and leave a position open. If you ran a
+  bot live, check your open orders, position and balance on the exchange.
+- A stop or a close no longer calls an order cancelled when it does not
+  know how it ended. It fails, names the order and says what to check. If a
+  close ended with an error, check your position and balance before you run
+  `run stop --flatten` again.
+- When the exchange does not find an order of the bot, the bot can still
+  stop, but the command names the order, says that its state is not known
+  and exits non-zero.
+- A bot on `--on-exit pause` or `trail` that cannot tell how an order ended
+  writes it to the audit log and tries again, and halts after six failed
+  steps in a row.
+- On futures, an order that does not cancel no longer keeps the protective
+  close from being sent for the size Cuwan knows of.
 
 ### Rollback
 
-Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it. Before you go back, check your position and balance on the exchange: v1.0.3 can send a close again when it does not know how the last one ended.
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it. v1.0.3 does not have the fixes above, so check your open orders, position and balance on the exchange before you go back.
 
 ## v1.0.3 - 2026-12-30
 

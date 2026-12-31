@@ -719,7 +719,7 @@ func TestRunStopWithAFolderThatCannotBeWritten(t *testing.T) {
 				t.Errorf("cancels %d, want every one of the %d orders on the book: %v", n, len(onBook), fx.calls)
 			}
 			cancelled, left := segment(msg, "cancelled on the exchange: "), segment(msg, "not cancelled: ")
-			notFound, filled := segment(msg, "not found on the exchange (already gone, or never placed): "), segment(msg, "filled before its cancel: ")
+			notFound, filled := segment(msg, "not found on the exchange (state not known): "), segment(msg, "filled before its cancel: ")
 			for _, cid := range onBook {
 				switch {
 				case cid == fx.gone:

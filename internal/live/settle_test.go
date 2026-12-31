@@ -148,6 +148,48 @@ func TestCancelFindsAFillTheFirstReadsMiss(t *testing.T) {
 	}
 }
 
+// Several orders can fill at once right before their cancels, each seen late.
+// Every fill counts, and an order that did not fill ends as cancelled.
+func TestCancelFindsEveryFillOfSeveralOrders(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		noPause(t)
+		b := newBook(100)
+		rt, save, _ := start(t, b, gridBot)
+		fills := map[string]bool{}
+		want := 0.0
+		for i := range rt.Orders {
+			if rt.Orders[i].Side == exchangex.SideBuy {
+				fills[rt.Orders[i].ClientOID] = true
+				want += rt.Orders[i].Qty
+			}
+		}
+		if len(fills) < 2 || len(fills) == len(rt.Orders) {
+			t.Fatalf("%d of %d orders fill; want several, not all", len(fills), len(rt.Orders))
+		}
+		b.cancelErr = func(cid string) error {
+			if !fills[cid] {
+				return nil
+			}
+			o := b.orders[cid]
+			o.Status, o.Filled = StatusFilled, o.Qty
+			return exchangex.ErrOrderNotFound
+		}
+		v := lagging(b, finalReads-1)
+		v.missing = missing
+		if err := CancelAll(context.Background(), gridBot, v, rt, save); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range rt.Orders {
+			if fills[o.ClientOID] && (o.Status != StatusFilled || o.Filled != o.Qty) || !fills[o.ClientOID] && (o.Status != StatusCanceled || o.Filled != 0) {
+				t.Errorf("missing=%v: fills=%v, recorded %+v", missing, fills[o.ClientOID], o)
+			}
+		}
+		if NetSize(rt) != want {
+			t.Errorf("missing=%v: net %v, want %v", missing, NetSize(rt), want)
+		}
+	}
+}
+
 // Every cancel is sent before any state is read, and all orders wait
 // together: a slow venue keeps no order on the book.
 func TestCancelsGoOutBeforeAnyRead(t *testing.T) {

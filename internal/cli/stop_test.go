@@ -382,3 +382,148 @@ func TestFlattenQuestionClosesThePosition(t *testing.T) {
 		t.Errorf("%d question %q", code, q)
 	}
 }
+
+// forgotten makes the venue no longer find the last order of bot g, sent
+// long ago, and returns its client order ID.
+func forgotten(t *testing.T, fx *fakeEx) string {
+	t.Helper()
+	changeStore(t, func(s *store.State) {
+		rt := s.Runtimes["g"]
+		for i := range rt.Orders {
+			rt.Orders[i].SentAt = time.Now().Add(-time.Hour)
+		}
+		s.Runtimes["g"] = rt
+	})
+	fx.gone = lastOrder(t)
+	return fx.gone
+}
+
+// saysNotFound checks that text names the order the venue does not find, says
+// that nobody knows its state, and tells the person what to check.
+func saysNotFound(t *testing.T, text, cid string) {
+	t.Helper()
+	want := "the exchange does not find " + cid + ", so its state is not known; check your position and balance on the exchange"
+	if !strings.Contains(text, want) {
+		t.Errorf("%q does not say %q", text, want)
+	}
+}
+
+// An old order the venue does not find does not keep a bot from stopping,
+// but the stop is never silent about it: it fails and names the order. The
+// next stop has nothing left to do.
+func TestStopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--flatten"}} {
+		t.Run("stop "+strings.Join(flags, " "), func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true}
+			startedRun(t, fx)
+			cid := forgotten(t, fx)
+			asPerson(t, "y")
+			stop := append([]string{"run", "stop", "g"}, flags...)
+			code, e := call(t, stop...)
+			if code == 0 || !strings.HasPrefix(e.Error, "stopped g") {
+				t.Errorf("%d %+v", code, e)
+			}
+			saysNotFound(t, e.Error, cid)
+			if rt := savedRuntime(t); rt.Status != "stopped" {
+				t.Errorf("status %q", rt.Status)
+			}
+			if code, e := call(t, stop...); code != 0 {
+				t.Errorf("the next stop: %d %+v", code, e)
+			}
+		})
+	}
+}
+
+// A stop that fails for another reason names the order too: it is recorded
+// as not found, so the next stop no longer asks the venue about it.
+func TestFailedStopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	cid := forgotten(t, fx)
+	fx.refuse = savedRuntime(t).Orders[0].ClientOID
+	asPerson(t, "y")
+	code, e := call(t, "run", "stop", "g")
+	if code == 0 || !strings.Contains(e.Error, "refused the cancel") {
+		t.Errorf("%d %+v", code, e)
+	}
+	saysNotFound(t, e.Error, cid)
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// When the venue does not answer about an order whose send was never
+// confirmed, the stop tells the person what to check before a retry.
+func TestStopWithAnUnansweredPendingOrderSaysWhatToCheck(t *testing.T) {
+	fx := &fakeEx{perms: permsTrade, book: true}
+	startedRun(t, fx)
+	changeStore(t, func(s *store.State) {
+		rt := s.Runtimes["g"]
+		rt.Orders[4].Status, rt.Orders[4].ExchangeID = live.StatusPending, ""
+		s.Runtimes["g"] = rt
+	})
+	fx.badReads = 100
+	asPerson(t, "y")
+	code, e := call(t, "run", "stop", "g")
+	if code == 0 || !strings.Contains(e.Error, "check your position and balance on the exchange before you retry") {
+		t.Errorf("%d %+v", code, e)
+	}
+	if rt := savedRuntime(t); rt.Status != "running" {
+		t.Errorf("status %q", rt.Status)
+	}
+}
+
+// The live loop is not silent about such an order either, whether it halts
+// on a signal or stops by itself when the price leaves the range: it exits
+// with an error and alerts, and both name the order.
+func TestLoopNamesAnOrderTheVenueDoesNotFind(t *testing.T) {
+	for _, exit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "signal", true: "exit"}[exit], func(t *testing.T) {
+			fx := &fakeEx{perms: permsTrade, book: true}
+			startedRun(t, fx)
+			cid := forgotten(t, fx)
+			e, err := newEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := e.load("g")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig := make(chan os.Signal, 1)
+			prev := runEvery
+			t.Cleanup(func() { runEvery = prev })
+			runEvery = time.Hour
+			if exit {
+				runEvery = 5 * time.Millisecond
+				l.bot.OnExit, fx.price = "stop", l.bot.Upper*1.01
+			} else {
+				sig <- syscall.SIGTERM
+			}
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, stderr := os.Stdout, os.Stderr
+			os.Stdout, os.Stderr = w, w
+			code := runLoop(e, &l.bot, fx, &l.rt, sig)
+			os.Stdout, os.Stderr = stdout, stderr
+			_ = w.Close()
+			said, _ := io.ReadAll(r)
+			if code == 0 {
+				t.Error("exit code 0")
+			}
+			answers := 0
+			for _, line := range strings.Split(strings.TrimSpace(string(said)), "\n") {
+				if strings.HasPrefix(line, "cuwan ALERT") && !strings.Contains(line, cid) {
+					continue // the alert of the exit itself
+				}
+				saysNotFound(t, line, cid)
+				answers++
+			}
+			if answers < 2 {
+				t.Errorf("want an alert and an answer that name the order: %q", said)
+			}
+		})
+	}
+}

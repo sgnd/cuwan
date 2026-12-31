@@ -303,6 +303,7 @@ func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, 
 	ctx := context.Background()
 	save := e.saver(rt)
 	fails := 0
+	gone := notFound(rt)
 	for {
 		select {
 		case s := <-sig:
@@ -310,6 +311,12 @@ func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, 
 		case <-tick.C:
 		}
 		res, err := live.Step(ctx, bot, drv, rt, save)
+		lost := lostOrders(rt, gone)
+		if lost != "" {
+			gone = notFound(rt)
+			_ = e.audit("run.order_not_found", map[string]any{"bot": bot.Name, "note": lost})
+			alert(bot.Name, lost)
+		}
 		var ce *live.CloseError
 		if errors.As(err, &ce) {
 			return halt(e, bot, drv, rt, ce.Error())
@@ -326,6 +333,9 @@ func runLoop(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, 
 		if res.Stopped {
 			_ = e.audit("run.stopped", map[string]any{"bot": bot.Name, "reason": res.Reason})
 			alert(bot.Name, res.Reason)
+			if lost != "" {
+				return out.Fail("run.loop", fmt.Errorf("bot %s stopped: %s; %s", bot.Name, res.Reason, lost), 1)
+			}
 			return 0
 		}
 	}
@@ -353,8 +363,12 @@ func caught(sig <-chan os.Signal) error {
 func halt(e *env, bot *store.Bot, drv exchangex.Exchange, rt *store.Runtime, reason string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), haltWait)
 	defer cancel()
+	gone := notFound(rt)
 	if err := live.CancelAll(ctx, bot, drv, rt, e.saver(rt)); err != nil {
 		reason += "; " + err.Error()
+	}
+	if lost := lostOrders(rt, gone); lost != "" {
+		reason += "; " + lost
 	}
 	rt.Status = "halted"
 	if rt.Meta == nil {
@@ -523,6 +537,15 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		return out.Fail("run.stop", err, 1)
 	}
 	onBook := liveOrders(&rt)
+	gone := notFound(&rt)
+	// fail ends the stop with err, and names the orders the exchange did not
+	// find: they no longer keep the bot from stopping, so only this says it.
+	fail := func(err error) int {
+		if lost := lostOrders(&rt, gone); lost != "" {
+			err = fmt.Errorf("%w; %s", err, lost)
+		}
+		return out.Fail("run.stop", err, 1)
+	}
 	var notSaved error // the first save that failed: cuwan cannot save to its folder
 	save := func() error {
 		err := e.saver(&rt)()
@@ -541,9 +564,9 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		return stopNotSaved(ctx, &bot, drv, &rt, onBook, flatten, notSaved)
 	case err != nil && flatten:
 		alert(name, "flatten failed: "+err.Error())
-		return out.Fail("run.stop", fmt.Errorf("flatten: %w (the bot is not marked stopped; check your position and balance on the exchange before you retry or close by hand)", err), 1)
+		return fail(fmt.Errorf("flatten: %w (the bot is not marked stopped; check your position and balance on the exchange before you retry or close by hand)", err))
 	case err != nil:
-		return out.Fail("run.stop", fmt.Errorf("%w (bot left as is; retry)", err), 1)
+		return fail(fmt.Errorf("%w (bot left as is; check your position and balance on the exchange before you retry)", err))
 	}
 	if !confirmed && holdsPosition(&rt) {
 		// An order filled between the look under the lock and its cancel. No
@@ -559,14 +582,14 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		}
 		_ = e.audit("run.halt", map[string]any{"bot": name, "reason": rt.Meta["halt_reason"]})
 		alert(name, "HALTED: "+rt.Meta["halt_reason"]+"; it holds a position")
-		return out.Fail("run.stop", stopHoldsPosition(name), 1)
+		return fail(stopHoldsPosition(name))
 	}
 	rt.Status = "stopped"
 	if err := save(); err != nil {
 		return stopNotSaved(ctx, &bot, drv, &rt, onBook, flatten, err)
 	}
 	if err := e.audit("run.stop", map[string]any{"bot": name, "flatten": flatten}); err != nil {
-		return out.Fail("run.stop", err, 1)
+		return fail(err)
 	}
 	res := map[string]any{"name": name, "flatten": flatten, "net": live.NetSize(&rt)}
 	text := "stopped " + name
@@ -579,8 +602,39 @@ func stop(e *env, name string, flatten, confirmed bool, shown terms) int {
 		res["note"] = note
 		text += "; " + note
 	}
+	if lostOrders(&rt, gone) != "" {
+		return fail(errors.New(text))
+	}
 	out.Print(os.Stdout, "run.stop", res, text)
 	return 0
+}
+
+// notFound is the set of orders recorded as failed: the exchange did not
+// find them.
+func notFound(rt *store.Runtime) map[string]bool {
+	ids := map[string]bool{}
+	for _, o := range rt.Orders {
+		if o.Status == live.StatusFailed {
+			ids[o.ClientOID] = true
+		}
+	}
+	return ids
+}
+
+// lostOrders names the orders the exchange did not find since before, or is
+// "" when there are none. Such an order was never placed, or the exchange
+// no longer shows it; nobody knows whether it filled.
+func lostOrders(rt *store.Runtime, before map[string]bool) string {
+	var ids []string
+	for _, o := range rt.Orders {
+		if o.Status == live.StatusFailed && !before[o.ClientOID] {
+			ids = append(ids, o.ClientOID)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return "the exchange does not find " + strings.Join(ids, ", ") + ", so its state is not known; check your position and balance on the exchange"
 }
 
 // liveOrders returns the client order IDs of the orders that may be on the
@@ -638,7 +692,7 @@ func stopNotSaved(ctx context.Context, bot *store.Bot, drv exchangex.Exchange, r
 		ids   []string
 	}{
 		{"cancelled on the exchange", cancelled},
-		{"not found on the exchange (already gone, or never placed)", notFound},
+		{"not found on the exchange (state not known)", notFound},
 		{"filled before its cancel", filled},
 		{"not cancelled", left},
 	} {
