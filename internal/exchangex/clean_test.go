@@ -42,3 +42,21 @@ func TestCleanURLErrorDoesNotUnwrap(t *testing.T) {
 		t.Fatal("the cleaned error unwraps")
 	}
 }
+
+// A refusal keeps its text and its cause, and is not taken for another error.
+func TestRefused(t *testing.T) {
+	cause := errors.New("cause")
+	err := Refused(cause)
+	if !errors.Is(err, ErrRefused) || !errors.Is(err, cause) || err.Error() != "cause" {
+		t.Errorf("%v", err)
+	}
+	if errors.Is(err, ErrOrderNotFound) || errors.Is(cause, ErrRefused) {
+		t.Error("a refusal is mixed up with another error")
+	}
+}
+
+func TestTestnetOnly(t *testing.T) {
+	if !TestnetOnly("hyperliquid") || TestnetOnly("binance") {
+		t.Error("only Hyperliquid runs on its testnet alone")
+	}
+}
