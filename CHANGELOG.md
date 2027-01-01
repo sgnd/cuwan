@@ -5,16 +5,19 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## v1.1.0 - 2026-12-30
+## v1.1.0 - 2026-12-31
+
+If you run a bot live, update. After a stop or an automatic close on an
+earlier version, check your position and balance on the exchange.
 
 ### Highlights
 
+- Stops and closes keep better track of a bot's orders and its position.
+- When a stop or a close cannot tell how an order ended, it names the order
+  and exits non-zero. Then check your position and balance on the exchange.
 - A script or a schedule can stop a bot that holds no position, with no
   question. A bot that holds a position still asks a person, and the
   question says the preventive close stops.
-- Every release is now checked end to end over the built binary before it
-  is published, and installed and rolled back after. Size and start-time
-  limits are checked on every pull request and push to main.
 
 ### Added
 
@@ -38,32 +41,35 @@ its highlights; the sections below them give the details. Versions follow
   yet, or a read that fails, asks too. Its question now says that the position stays open on the exchange and Cuwan no longer runs the preventive close.
   `run stop --flatten`, a live `run start`, `bot rm`, `secret rm` and
   `secret set` of a key in use still ask.
-- If an order fills while a plain stop runs, the stop does not mark the bot
-  stopped. It answers NEEDS_PERSON, or the error when a cancel or a save
-  failed too. The position stays unwatched until a person runs
+- If an order fills while a plain stop that asked no one runs, it does not
+  mark the bot stopped. It answers NEEDS_PERSON, or the error when a
+  cancel or a save failed too. The position stays unwatched until a person runs
   `run stop --flatten` or closes it on the exchange.
+
+- `run status` as JSON marks an order the exchange refused with
+  `"refused": true`.
 
 ### Fixed
 
-- An exchange may show an order's state late. Cuwan now sends all cancels
-  first and then reads each order up to 5 times until its end shows, so a
-  fill right before a cancel is counted. An order that still shows open,
-  or a state Cuwan does not know, is not called cancelled: the stop or the
-  exit fails, names it and says to check your position and balance. The
-  same holds for an order sent in the last 2 minutes that the exchange does
-  not find.
-- A close (`run stop --flatten`, the preventive close, take-profit,
-  stop-loss and `--on-exit stop`) is not sent again while the exchange has
-  not shown how the last one ended. Before, a late answer could make Cuwan
-  send the same close again, on spot also from your own holding of the
-  coin. After a close on an earlier version, check your balance.
-- On futures, an order that does not cancel, or still shows open after its
-  cancel, no longer keeps the protective close from being sent for the size
-  Cuwan knows of.
+- Cuwan could, in rare cases, send a closing order more than once; on spot
+  this could also sell coins you already held. It could also, in rare
+  cases, miss that an order filled and leave a position open. If you ran a
+  bot live, check your open orders, position and balance on the exchange.
+- A stop or a close that cannot tell how an order ended fails, names the
+  order and says what to check. On spot, Cuwan then sends no close, and a
+  running bot halts and alerts. If a close ended with an error, check your position and balance
+  before you run `run stop --flatten` again.
+- When the exchange does not find an order of the bot, the bot can still
+  stop, but the command names the order, says that its state is not known
+  and exits non-zero. A bot that keeps running alerts once for it.
+- A bot on `--on-exit pause` or `trail` that gets no clear answer about an
+  order tries again, and halts after six failed steps in a row.
+- On futures, an order that does not cancel no longer keeps the protective
+  close from being sent for the size Cuwan knows of.
 
 ### Rollback
 
-Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). The store format did not change, so v1.0.3 opens it.
+Rollback: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/sgnd/cuwan/main/install.sh | CUWAN_VERSION=v1.0.3 sh` (after `brew uninstall cuwan` for a Homebrew install, as the tap holds the latest release only). v1.0.3 opens the store of this version. v1.0.3 does not have the fixes above, so check your open orders, position and balance on the exchange before you go back.
 
 ## v1.0.3 - 2026-12-30
 

@@ -169,7 +169,15 @@ for pkg in $(for f in $files; do dirname "$f"; done | LC_ALL=C sort -u); do
   set -- unleash --workers "$workers" --output "$json"
   [ -z "$others" ] || set -- "$@" --exclude-files "^($others)\$"
   rc=0
-  limited "$log" "$dir/bin/gremlins" "$@" "./$pkg" || rc=$?
+  # A mutant can make a loop that never ends and fills the memory, and the
+  # computer then ends the whole run. So each process gets 4 GiB of address
+  # space at most: such a test fails, which kills its mutant. macOS has no
+  # such limit.
+  (
+    # shellcheck disable=SC3045 # dash and bash have it
+    ulimit -v 4194304 2>/dev/null || :
+    limited "$log" "$dir/bin/gremlins" "$@" "./$pkg"
+  ) || rc=$?
   check_limit "$rc"
   # 19: no mutant that ran was killed or lived; the report is written and
   # says what became of each

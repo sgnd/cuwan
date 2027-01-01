@@ -231,7 +231,7 @@ func TestRunStopEndsARunningLoop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if code := stop(e, "g", flatten, true, shownTerms(t, e)); code != 0 {
+			if code := stop(e, "g", flatten, true, shownTerms(t, e), nil); code != 0 {
 				t.Fatalf("run stop: code %d", code)
 			}
 			if signalled != 1 {
@@ -390,7 +390,7 @@ func TestRunStopReachesAStartPlacingTheGrid(t *testing.T) {
 			return
 		}
 		shown := shownTerms(t, e)
-		go func() { stopped <- stop(e, "g", false, true, shown) }()
+		go func() { stopped <- stop(e, "g", false, true, shown, nil) }()
 		select {
 		case pid := <-signalled:
 			if pid != os.Getpid() {
@@ -612,7 +612,7 @@ func stopOutput(t *testing.T, e *env, flatten bool) (code int, msg, alert string
 	}
 	stdout, stderr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = ow, ew
-	code = stop(e, "g", flatten, true, shownTerms(t, e))
+	code = stop(e, "g", flatten, true, shownTerms(t, e), nil)
 	os.Stdout, os.Stderr = stdout, stderr
 	_ = ow.Close()
 	_ = ew.Close()
@@ -719,7 +719,7 @@ func TestRunStopWithAFolderThatCannotBeWritten(t *testing.T) {
 				t.Errorf("cancels %d, want every one of the %d orders on the book: %v", n, len(onBook), fx.calls)
 			}
 			cancelled, left := segment(msg, "cancelled on the exchange: "), segment(msg, "not cancelled: ")
-			notFound, filled := segment(msg, "not found on the exchange (already gone, or never placed): "), segment(msg, "filled before its cancel: ")
+			notFound, filled := segment(msg, "not found on the exchange (state not known): "), segment(msg, "filled before its cancel: ")
 			for _, cid := range onBook {
 				switch {
 				case cid == fx.gone:

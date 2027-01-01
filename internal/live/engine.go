@@ -164,7 +164,13 @@ func place(ctx context.Context, ex exchangex.Exchange, rt *store.Runtime, save S
 	}
 	o, err := ex.PlaceOrder(ctx, req)
 	if err != nil {
-		return i, fmt.Errorf("place %s: %w (kept as pending; found again by client order ID)", req.ClientOID, err)
+		err = fmt.Errorf("place %s: %w (kept as pending; found again by client order ID)", req.ClientOID, err)
+		if errors.Is(err, exchangex.ErrRefused) {
+			// It stays pending, so its grid level waits before the next try.
+			rt.Orders[i].Refused = true
+			return i, joined(err, save())
+		}
+		return i, err
 	}
 	rt.Orders[i].ExchangeID = o.ID
 	rt.Orders[i].Status = StatusOpen
@@ -226,7 +232,7 @@ func Reconcile(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *s
 			continue
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("status of %s: %w", o.ClientOID, err)
 		}
 		apply(o, got)
 		changed = true
@@ -241,6 +247,7 @@ func Reconcile(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, rt *s
 // a copy that is behind its book, so a fill that is recorded never shrinks
 // and a filled order stays filled.
 func apply(o *store.Order, got exchangex.Order) {
+	o.Refused = false // the venue has it, whatever it said before
 	if got.ID != "" {
 		o.ExchangeID = got.ID
 	}
@@ -566,6 +573,10 @@ func readCancelled(ctx context.Context, bot *store.Bot, ex exchangex.Exchange, o
 	got, err := ex.OrderStatus(ctx, bot.Symbol, o.ExchangeID, o.ClientOID)
 	switch {
 	case errors.Is(err, exchangex.ErrOrderNotFound):
+		if o.Refused {
+			o.Status = StatusFailed // the venue said so before, and does not have it
+			return true, nil
+		}
 		if !last {
 			return false, nil
 		}
