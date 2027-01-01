@@ -105,7 +105,9 @@ cd cuwan && make build
    your `CUWAN_INSTALL_DIR`.
 3. To delete your data too, remove the Cuwan folder and the store key.
    This deletes your bots, your sealed exchange keys and the audit log for
-   good, and without the store key no copy of the folder can be opened:
+   good, and without the store key no copy of the folder can be opened.
+   Every Cuwan folder of your user shares that one key, so keep it while
+   you still use another folder (another `CUWAN_HOME`):
 
    ```bash
    rm -r ~/.cuwan                                      # or your CUWAN_HOME
@@ -113,7 +115,8 @@ cd cuwan && make build
    secret-tool clear service cuwan account store       # Linux
    ```
 4. If you ran `cuwan guide install`, delete `~/.claude/skills/cuwan` and
-   `~/.agents/skills/cuwan`.
+   `~/.agents/skills/cuwan`. Copies made with `--project` are in the same
+   two folders inside that project.
 
 Then delete the API keys you gave Cuwan on the exchange's own site.
 

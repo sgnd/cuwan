@@ -27,6 +27,7 @@ You need [Go](https://go.dev/dl/) (the version in [`go.mod`](go.mod) or newer),
 ```bash
 make build    # compile ./bin/cuwan
 make test     # unit tests
+make race     # the same with the race detector
 ```
 
 `make help` lists everything.
