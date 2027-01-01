@@ -1,12 +1,15 @@
 # Opens a pull request when a Go module or a GitHub Action used in .github/workflows
 # has a new version. Updates are grouped: at most one pull request per ecosystem a month.
-# Security fixes come right away, not once a month.
+# A version is proposed once it is 7 days old, so a bad release has time to be found.
+# Security fixes come right away: neither the month nor the 7 days holds them back.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       go:
         patterns: ["*"]
@@ -15,6 +18,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

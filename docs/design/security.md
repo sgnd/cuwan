@@ -96,7 +96,9 @@ user is not stopped (see [SECURITY.md](../../SECURITY.md)).
   every cancel also when the Cuwan folder cannot be written: `CancelAll`
   (`internal/live/engine.go`) goes on after a save that fails, and on
   Hyperliquid a cancel goes out with a nonce that could not be saved, which
-  the venue refuses only when it has seen that nonce before. A later nonce
+  the venue refuses when it has seen that nonce before, or when the nonce
+  is outside its time window (more than 2 days behind the venue's clock or
+  more than 1 day ahead of it). A later nonce
   of the same process is always above it, also when the count is saved
   again (`nonce` in `internal/exchangex/hyperliquid/hyperliquid.go`),
   unless the one before was more than a day past the clock, outside the

@@ -15,9 +15,10 @@ drive it:
   key kept in the macOS keychain or the Linux Secret Service. Cuwan prints
   `[secret:NAME]` and `[hidden]`, never a value. What each key store
   protects is in [SECURITY.md](SECURITY.md).
-- **Look before you trade.** `cuwan run start NAME --dry-run` shows each
-  grid level before the exchange's rounding and minimums, and sends
-  nothing.
+- **Look before you trade.** `cuwan run start NAME --dry-run` sends
+  nothing. At a terminal it prints one line: how many orders the grid has
+  and the price it is split around. Its JSON (`CUWAN_AGENT=1`, or a pipe)
+  lists each grid level before the exchange's rounding and minimums.
 - **A live start needs a person's yes,** given in a window on macOS and at
   the terminal on Linux (limits in [SECURITY.md](SECURITY.md)). Cuwan
   refuses a key that can withdraw and caps leverage at 20x. While
@@ -93,6 +94,32 @@ cd cuwan && make build
 ./bin/cuwan version
 ```
 
+### Uninstall
+
+1. Stop each bot while Cuwan can still reach its orders: `cuwan bot list`,
+   then `cuwan run stop NAME` (`--flatten` also closes the bot's own
+   position). Orders and positions left on the exchange stay there.
+2. Remove the program: `brew uninstall cuwan` when Homebrew installed it.
+   Otherwise delete the file `install.sh` wrote, `/usr/local/bin/cuwan` or
+   `~/.local/bin/cuwan` (`command -v cuwan` shows which), or the one in
+   your `CUWAN_INSTALL_DIR`.
+3. To delete your data too, remove the Cuwan folder and the store key.
+   This deletes your bots, your sealed exchange keys and the audit log for
+   good, and without the store key no copy of the folder can be opened.
+   Every Cuwan folder of your user shares that one key, so keep it while
+   you still use another folder (another `CUWAN_HOME`):
+
+   ```bash
+   rm -r ~/.cuwan                                      # or your CUWAN_HOME
+   security delete-generic-password -s cuwan -a store  # macOS
+   secret-tool clear service cuwan account store       # Linux
+   ```
+4. If you ran `cuwan guide install`, delete `~/.claude/skills/cuwan` and
+   `~/.agents/skills/cuwan`. Copies made with `--project` are in the same
+   two folders inside that project.
+
+Then delete the API keys you gave Cuwan on the exchange's own site.
+
 ## First commands
 
 ```bash
@@ -102,7 +129,7 @@ cuwan exchange add binance --venue binance --market usdm --secret binance-main -
 cuwan exchange test binance               # the key must not be able to withdraw
 cuwan bot add btc-grid --exchange binance --symbol BTCUSDT \
   --lower 90000 --upper 110000 --levels 10 --order-size 0.001 --leverage 3
-cuwan run start btc-grid --dry-run        # the grid before the exchange's rounding, nothing sent
+cuwan run start btc-grid --dry-run        # how many orders and around which price, nothing sent
 cuwan run start btc-grid                  # asks you, then runs in the foreground
 cuwan orders binance --symbol BTCUSDT     # the open orders, or "no open orders on BTCUSDT"
 cuwan bot add --help                      # any command with --help or -h prints its usage and runs nothing

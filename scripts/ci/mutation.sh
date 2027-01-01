@@ -134,7 +134,7 @@ for tool in go jq timeout; do
 done
 
 # the settings CI gives "make test", with and without a mutant
-export CGO_ENABLED=0 CUWAN_KEYCHAIN=off
+export CGO_ENABLED=0
 log=$out.install.log
 : >"$log"
 rc=0

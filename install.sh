@@ -94,9 +94,23 @@ if [ -n "${CUWAN_VERSION:-}" ]; then
   esac
 fi
 
+# status: the HTTP status of the last request, 000 when no server answered.
+# It tells a missing file from another failure; curl's exit code does not:
+# on a 404 curl -f ends with 22, or with 56 on some computers over HTTP/2,
+# and it ends with 22 for every other HTTP error too.
+status=000
+
 # fetch URL FILE: download over HTTPS only, redirects included
 fetch() {
-  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$2" "$1"
+  status=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$2" -w '%{http_code}' "$1")
+}
+
+# what_now: why the last request failed, from status, and what to do
+what_now() {
+  case "$status" in
+    [45][0-9][0-9]) echo "The server answered with HTTP $status. Wait a few minutes, then run the line again." ;;
+    *) echo "Check the internet connection (and HTTPS_PROXY), then run the line again." ;;
+  esac
 }
 
 # The newest release is looked up once, by the tag its page has, and every
@@ -105,13 +119,15 @@ fetch() {
 # newest.
 if [ -z "$v" ]; then
   rc=0
-  page=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || rc=$?
-  # curl ends with 22 when the address answers 404: there is no release
-  # yet, as when it leads to the release list
-  if [ "$rc" -eq 22 ]; then
+  page=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{http_code} %{url_effective}' "https://github.com/$REPO/releases/latest") || rc=$?
+  status=${page%% *}
+  page=${page#* }
+  # a 404 says there is no release yet, as when the address leads to the
+  # release list
+  if [ "$rc" -ne 0 ] && [ "$status" = 404 ]; then
     page=
   elif [ "$rc" -ne 0 ]; then
-    echo "Could not look up the newest cuwan release. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
+    echo "Could not look up the newest cuwan release. $(what_now)" >&2
     exit 1
   fi
   case "$page" in
@@ -140,14 +156,11 @@ prev=$(command -v cuwan 2>/dev/null || true)
 
 # get URL FILE: download, or say in words why not
 get() {
-  rc=0
-  fetch "$1" "$2" || rc=$?
-  [ "$rc" -eq 0 ] && return 0
-  # curl ends with 22 when the release has no such file
-  if [ "$rc" -eq 22 ]; then
+  if fetch "$1" "$2"; then return 0; fi
+  if [ "$status" = 404 ]; then
     echo "There is no cuwan $v for $os/$arch. See https://github.com/$REPO/releases" >&2
   else
-    echo "Could not download cuwan. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
+    echo "Could not download cuwan. $(what_now)" >&2
   fi
   exit 1
 }
@@ -259,12 +272,11 @@ Run the line again; if it happens again, report it privately at https://github.c
 check_signature() {
   rc=0
   fetch "$base/checksums.txt.sig" "$tmp/checksums.txt.sig" 2>/dev/null || rc=$?
-  # curl ends with 22 when the release has no such file
-  if [ "$rc" -eq 22 ]; then
+  if [ "$rc" -ne 0 ] && [ "$status" = 404 ]; then
     echo "This release has no signature (checksums.txt.sig), so the installer cannot tell it comes from the cuwan project; $refused" >&2
     exit 1
   elif [ "$rc" -ne 0 ]; then
-    echo "Could not download the release's signature (checksums.txt.sig), so nothing was installed. Check the internet connection (and HTTPS_PROXY), then run the line again." >&2
+    echo "Could not download the release's signature (checksums.txt.sig), so nothing was installed. $(what_now)" >&2
     exit 1
   fi
   # a signature is 64 bytes: 88 characters of base64, one signature a line

@@ -172,26 +172,40 @@ func runInstallWith(t *testing.T, script string, rel release, tools []string, en
 	// The newest release's address leads to the page of its tag (LATEST),
 	// or to the release list when there is none, or answers 404 when
 	// LATEST_404 is set; a file comes from its tag's folder, and one the
-	// release does not have fails as curl -f does on a 404.
+	// release does not have answers 404. On a 404 curl -f ends with 22, or
+	// with EXIT_404. An address that ends with FAIL_URL answers FAIL_STATUS
+	// and curl ends with FAIL_EXIT.
 	log := filepath.Join(dir, "curl.log")
 	write(filepath.Join(bin, "curl"), `#!/bin/sh
 out=
+format=
 while [ $# -gt 1 ]; do
-  [ "$1" = -o ] && out=$2
+  case "$1" in
+    -o) out=$2 ;;
+    -w) format=$2 ;;
+  esac
   shift
 done
-echo "$1" >>"$CURL_LOG"
-case "$1" in
+url=$1
+echo "$url" >>"$CURL_LOG"
+# answer STATUS EXIT: print what -w asks for, also on a failure, and end
+answer() {
+  [ -z "$format" ] || printf '%s\n' "$format" | sed -e "s|%{http_code}|$1|" -e "s|%{url_effective}|$url|"
+  exit "$2"
+}
+case "$url" in *"${FAIL_URL:-no such address}") answer "$FAIL_STATUS" "$FAIL_EXIT" ;; esac
+case "$url" in
   */releases/latest)
-    [ -z "$LATEST_404" ] || exit 22
-    if [ -n "$LATEST" ]; then printf '%s' "https://github.com/sgnd/cuwan/releases/tag/$LATEST"; else printf '%s' "https://github.com/sgnd/cuwan/releases"; fi
-    exit 0 ;;
-  */releases/latest/download/*) file=$RELEASES/$LATEST/${1##*/} ;;
-  */releases/download/*) file=$RELEASES/${1#*/releases/download/} ;;
-  *) exit 22 ;;
+    [ -z "$LATEST_404" ] || answer 404 "${EXIT_404:-22}"
+    url=https://github.com/sgnd/cuwan/releases${LATEST:+/tag/$LATEST}
+    answer 200 0 ;;
+  */releases/latest/download/*) file=$RELEASES/$LATEST/${url##*/} ;;
+  */releases/download/*) file=$RELEASES/${url#*/releases/download/} ;;
+  *) answer 404 "${EXIT_404:-22}" ;;
 esac
-[ -n "$out" ] && [ -f "$file" ] || exit 22
+[ -n "$out" ] && [ -f "$file" ] || answer 404 "${EXIT_404:-22}"
 cp "$file" "$out"
+answer 200 0
 `, 0o755)
 	for _, tool := range tools {
 		if p, err := exec.LookPath(tool); err == nil {
@@ -351,6 +365,57 @@ func TestInstallScriptBeforeTheFirstRelease(t *testing.T) {
 	r := runInstall(t, withKey(t, pub), release{}, "perl", "CUWAN_VERSION=v0.9.0")
 	if r.ok || !strings.Contains(r.out, "There is no cuwan v0.9.0") {
 		t.Errorf("a version that does not exist: want it named (ok=%v):\n%s", r.ok, r.out)
+	}
+}
+
+// A failed request is named for what it was: a file that is not there (a
+// 404, on which curl -f ends with 22, or with 56 on some computers over
+// HTTP/2), another answer of the server, or no answer. Nothing is installed.
+func TestInstallScriptNamesWhyARequestFailed(t *testing.T) {
+	const missing, offline = "There is no cuwan v0.1.0", "Check the internet connection"
+	pub, priv, _ := newKey()
+	script := withKey(t, pub)
+	full := signed(t, priv, newRelease(t, "v0.1.0", "good"))
+	noArchive, noSig := full, full
+	noArchive.archive = nil
+	noSig.sig = ""
+	fail := func(url, status, exit string) []string {
+		return []string{"FAIL_URL=" + url, "FAIL_STATUS=" + status, "FAIL_EXIT=" + exit}
+	}
+	for _, c := range []struct {
+		name string
+		rel  release
+		env  []string
+		say  string
+		not  []string
+	}{
+		{"no such version, curl ends with 22", noArchive, []string{"CUWAN_VERSION=v0.1.0"}, missing, []string{offline, "HTTP 404"}},
+		{"no such version, curl ends with 56", noArchive, []string{"CUWAN_VERSION=v0.1.0", "EXIT_404=56"}, missing, []string{offline, "HTTP 404"}},
+		{"no release yet, curl ends with 56", release{}, []string{"LATEST_404=1", "EXIT_404=56"}, "There is no cuwan release for", []string{offline, "HTTP 404"}},
+		{"no signature, curl ends with 56", noSig, []string{"EXIT_404=56"}, "has no signature", []string{offline, "HTTP 404"}},
+		{"the newest release answers 503", full, fail("/releases/latest", "503", "22"), "HTTP 503", []string{offline, "There is no cuwan"}},
+		{"the archive answers 503", full, fail(".tar.gz", "503", "22"), "HTTP 503", []string{offline, "There is no cuwan"}},
+		{"the archive answers 429, curl ends with 56", full, fail(".tar.gz", "429", "56"), "HTTP 429", []string{offline, "There is no cuwan"}},
+		{"the signature answers 503", full, fail(".sig", "503", "22"), "HTTP 503", []string{offline, "has no signature"}},
+		{"the newest release: no answer", full, fail("/releases/latest", "000", "6"), offline, []string{"HTTP 000", "There is no cuwan"}},
+		{"the archive: no answer", full, fail(".tar.gz", "000", "6"), offline, []string{"HTTP 000", "There is no cuwan"}},
+		{"the archive: cut off after a 200", full, fail(".tar.gz", "200", "56"), offline, []string{"HTTP 200", "There is no cuwan"}},
+		{"the signature: no answer", full, fail(".sig", "000", "6"), offline, []string{"HTTP 000", "has no signature"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runInstall(t, script, c.rel, "perl", c.env...)
+			if r.ok || r.installed != "" {
+				t.Fatalf("installed %q (ok=%v), want a stop:\n%s", r.installed, r.ok, r.out)
+			}
+			if !strings.Contains(r.out, c.say) {
+				t.Errorf("the message does not say %q:\n%s", c.say, r.out)
+			}
+			for _, not := range c.not {
+				if strings.Contains(r.out, not) {
+					t.Errorf("the message says %q:\n%s", not, r.out)
+				}
+			}
+		})
 	}
 }
 

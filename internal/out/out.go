@@ -75,5 +75,5 @@ func Fail(command string, err error, code int, hints ...string) int {
 // Hidden masks a secret value for display.
 func Hidden() string { return "[hidden]" }
 
-// SecretRef formats a vault reference for display.
+// SecretRef formats a secret reference for display.
 func SecretRef(name string) string { return "[secret:" + name + "]" }
