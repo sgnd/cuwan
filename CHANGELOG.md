@@ -5,7 +5,7 @@ its highlights; the sections below them give the details. Versions follow
 [Semantic Versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com).
 
-## v1.1.0 - 2026-12-31
+## v1.1.0 - 2027-01-01
 
 If you run a bot live, update. After a stop or an automatic close on an
 earlier version, check your position and balance on the exchange.
